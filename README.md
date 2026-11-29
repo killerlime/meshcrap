@@ -25,10 +25,10 @@ Meshcrap is a community project in active development. Expect rough edges and he
 - Optional RF sniffer view and quick setup wizard. The independently operated SDR receiver keeps its process, captures, keys and controls separate; see [setup](docs/RF-SNIFFER.md).
 - Optional second receiver with separate history, shared reception and paired signal comparisons; see [setup and interpretation](docs/RECEIVER-COMPARISON.md).
 - Separate What-if software simulator and optional on-demand terrain profiles; see [models and limits](docs/MESH-SIMULATOR.md).
-- Interactive Tropo forecast map loaded only when viewed; see [sources and privacy](docs/TROPO-SOURCES.md).
 - Passive receiver role comparison in Insights, with explicit assumptions and no radio mode changes.
 - Expanded recent-node details and one-time phone pairing with optional 30-day browser trust.
 - Optional authenticated radio controls through the collector's existing connection.
+- Explicit remote PKI administration with redacted reports, previews and readback verification; see [capabilities and setup](docs/REMOTE-ADMIN.md).
 - Optional Weather Underground display, configured with your own station and key.
 - Android Bluetooth survey companion source. Automatic traceroutes start after you explicitly enable surveying, with one outstanding request, 30-second minimum spacing and a 30-second timeout.
 - Native iOS dashboard-and-controls source, with private HTTPS connection setup and explicit sign-out. Bluetooth surveying remains Android-only.
@@ -193,6 +193,8 @@ Before upgrading, stop both services and copy the entire data directory and your
 
 After pulling a reviewed update, install dependencies, run `python meshcrap.py check`, and restart services. Schema version 1 is supported. The initializer refuses an existing unversioned database; **do not point it at an older live installation**. A migration tool for legacy personal installations is not yet included. `init` preserves an existing version-1 database and LNA history.
 
+Primary and secondary node controls can preview a Meshtastic node/contact link and add the contact through that receiver's collector-owned radio connection after an explicit review. This requires settings unlock and compatible firmware. Contact imports keep their audit and RF-provenance records in private `contact-imports.sqlite3` within each receiver's own data directory; preserve both files with their receiver data. If `.contact-import-rollout` exists in a receiver's data directory, imports are held while preview and status remain available. A deployment operator must verify the installed parser, manager, collector, bridge and dashboard versions together before deliberately clearing that hold; do not remove it automatically.
+
 ## Verification
 
 ```sh
@@ -201,6 +203,10 @@ python tests/smoke.py
 python tests/feed_policy.py
 python tests/frontend.py  # Requires Node.js
 python tests/privacy_check.py
+python tests/test_contact_import.py
+python tests/test_contact_import_manager.py
+node tests/test_node_contact.cjs
+python tests/test_contact_routes.py
 ```
 
 The Linux smoke test uses an isolated empty database and checks dashboard, coverage, message, LNA, survey and authentication behavior. It does not connect to a radio. Frontend JavaScript and Android checks are separate. New hardware should receive a manual connection, reception, control and survey test before relying on it.

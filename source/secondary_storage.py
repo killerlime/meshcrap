@@ -161,6 +161,15 @@ def log_event(event_type, message):
 def snapshot_nodes(iface):
     nodes = getattr(iface, "nodes", {}) or {}
 
+    # Imported contacts are not RF receptions, even if firmware stamps lastHeard.
+    # Use this receiver's provenance only; packet receive history remains unchanged.
+    try:
+        from contact_import_manager import imported_contact_ids
+        imported_contacts = imported_contact_ids(BASE_DIR)
+    except Exception as error:
+        imported_contacts = {n.get("num") for n in nodes.values() if isinstance(n, dict)}
+        log_event("CONTACT_PROVENANCE_UNAVAILABLE", type(error).__name__)
+
     count = 0
 
     with db_lock:
@@ -224,7 +233,7 @@ def snapshot_nodes(iface):
                 metrics.get("batteryLevel"),
                 metrics.get("voltage"),
 
-                node.get("lastHeard"),
+                None if node_num in imported_contacts else node.get("lastHeard"),
                 now_iso()
             ))
 

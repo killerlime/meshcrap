@@ -37,4 +37,4 @@ Next: verified per-revision device catalog, antenna pattern interpolation, terra
 
 The separate **Real terrain profile** panel is an optional external HeyWhatsThat
 integration with explicit coordinate submission, local usage accounting and a
-cache. See [terrain setup and limitations](TROPO-SOURCES.md#enabling-experimental-terrain-profiles).
+cache. See [terrain setup and limitations](TERRAIN-PROFILES.md#enabling-experimental-terrain-profiles).

@@ -38,10 +38,10 @@
 .rf-sidebar-heading{display:flex;align-items:center;justify-content:space-between;padding:0 4px 22px}.rf-sidebar-heading strong{font-size:20px;color:var(--mesh)}
 .rf-focus .rf-close-sidebar,.rf-focus .rf-flyout-heading button{min-width:36px;min-height:36px;padding:0;font-size:24px;background:transparent;border:0;color:var(--muted)}
 .rf-sidebar-links{display:flex;flex-direction:column;gap:6px}
-.rf-focus .rf-sidebar-links button,.rf-focus .rf-sidebar-flyout nav button{display:block;width:100%;min-height:46px;padding:12px 14px;text-align:left;font-size:14px;font-weight:500;border:1px solid transparent;background:transparent;border-radius:8px;cursor:pointer;color:var(--muted)}
-.rf-focus .rf-sidebar-links button:hover,.rf-focus .rf-sidebar-flyout nav button:hover{background:var(--surface-2);color:var(--text)}
-.rf-focus .rf-sidebar-links button[aria-current=page],.rf-focus .rf-sidebar-flyout nav button[aria-current=page],.rf-focus .rf-sidebar-links .rf-current-group{background:var(--mesh-soft);color:var(--mesh);border-color:var(--mesh-border)}
-.rf-focus .rf-sidebar-links button[aria-expanded=true]{border-color:var(--mesh);color:var(--text)}
+.rf-focus .rf-sidebar-links :is(button,a),.rf-focus .rf-sidebar-flyout nav button{display:block;width:100%;min-height:46px;padding:12px 14px;text-align:left;font-size:14px;font-weight:500;border:1px solid transparent;background:transparent;border-radius:8px;cursor:pointer;color:var(--muted)}
+.rf-focus .rf-sidebar-links :is(button,a):hover,.rf-focus .rf-sidebar-flyout nav button:hover{background:var(--surface-2);color:var(--text)}
+.rf-focus .rf-sidebar-links :is(button,a)[aria-current=page],.rf-focus .rf-sidebar-flyout nav button[aria-current=page],.rf-focus .rf-sidebar-links .rf-current-group{background:var(--mesh-soft);color:var(--mesh);border-color:var(--mesh-border)}
+.rf-focus .rf-sidebar-links :is(button,a)[aria-expanded=true]{border-color:var(--mesh);color:var(--text)}
 .rf-nav-divider{border-top:1px solid var(--border);margin:12px 4px}.rf-sidebar-footer{margin:auto 4px 0;padding-top:24px;color:var(--muted);font-size:12px;line-height:1.5}
 .rf-sidebar-flyout{position:fixed;left:calc(var(--rf-sidebar-width) + 10px);top:90px;width:248px;max-height:calc(100dvh - 110px);overflow:auto;padding:12px;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 40px #0007;z-index:1110}
 .rf-flyout-heading{display:flex;justify-content:space-between;align-items:center;padding:0 4px 12px}.rf-flyout-heading h2{font-size:16px;margin:0}.rf-sidebar-flyout nav{display:flex;flex-direction:column;gap:4px}
@@ -57,9 +57,9 @@
 .rf-sidebar{padding:14px 10px;overflow-y:auto}
 .rf-sidebar-heading{padding:0 6px 10px;flex-shrink:0}
 .rf-sidebar-links{gap:2px}
-.rf-focus .rf-sidebar-links button{min-height:34px;padding:7px 14px;font-size:13px;line-height:18px;flex-shrink:0}
+.rf-focus .rf-sidebar-links :is(button,a){min-height:34px;padding:7px 14px;font-size:13px;line-height:18px;flex-shrink:0}
 .rf-sidebar-footer{padding-top:12px;margin-top:auto;font-size:11px;flex-shrink:0}
-@media(max-width:700px){.rf-focus .rf-sidebar-links button{min-height:42px;padding:10px 14px}.rf-sidebar-footer{padding-top:14px}}
+@media(max-width:700px){.rf-focus .rf-sidebar-links :is(button,a){min-height:42px;padding:10px 14px}.rf-sidebar-footer{padding-top:14px}}
 .rf-nav-row{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:2px}
 .rf-focus .rf-sidebar-links .rf-move-handle,.rf-focus .rf-sidebar-links .rf-move-arrow{display:none}
 .rf-focus.rf-arranging{--rf-sidebar-width:280px}
@@ -113,3 +113,10 @@
 .rf-stored-history .topstats .big{font-size:23px}
 @media(max-width:650px){.rf-stored-history{padding:14px}.rf-stored-history .topstats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
 @media(max-width:380px){.rf-stored-history .topstats{grid-template-columns:1fr}}
+
+.rf-menu-search{width:100%;box-sizing:border-box;margin:8px 0 12px;min-height:40px}.rf-menu-empty{color:var(--muted);font-size:13px;padding:0 8px}
+.rf-focus .dashboard-panel{gap:14px;align-content:start}
+.rf-focus .dashboard-panel>.rf-refresh-controls,.rf-focus .dashboard-panel>.console-toolbar,.rf-focus .dashboard-panel>h2{margin:0}
+
+/* Standalone report links use the same menu layout as dashboard pages. */
+.rf-focus .rf-sidebar-links a.rf-nav-page{box-sizing:border-box;text-decoration:none;font-family:inherit;white-space:normal}

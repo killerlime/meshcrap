@@ -5,7 +5,10 @@
   button.type = 'button'; button.textContent = '❄';
   button.title = 'Take a snow day'; button.setAttribute('aria-label', 'Take a snow day');
   button.style.cssText = 'display:block;margin:24px auto;padding:10px 16px;background:transparent;color:inherit;border:0;cursor:pointer';
-  document.querySelector('main')?.append(button);
+  // Keep the optional game with utilities rather than inserting a full-width
+  // blank launcher above every dynamically registered dashboard page.
+  const mount=()=>{(document.getElementById('dashboard-panel-utilities')||document.querySelector('main'))?.append(button);};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
   button.addEventListener('click', () => {
     const dialog = document.createElement('dialog');
     dialog.setAttribute('aria-label', 'Packet Slopes — a snow day');

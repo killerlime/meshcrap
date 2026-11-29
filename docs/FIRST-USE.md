@@ -70,7 +70,7 @@ that connection. See [receiver comparison](RECEIVER-COMPARISON.md) for setup,
 interpretation and service installation.
 
 Weather, external forwarding, terrain requests and receiver journal access have
-separate opt-in configuration. See [terrain and Tropo sources](TROPO-SOURCES.md)
+separate opt-in configuration. See [terrain profile setup](TERRAIN-PROFILES.md)
 and [receiver diagnostics](RECEIVER-DIAGNOSTICS.md). Never paste keys into public
 issues. Maps, regions and advanced connection options remain JSON settings;
 the wizard does not yet cover every optional integration.

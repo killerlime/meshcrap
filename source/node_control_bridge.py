@@ -89,6 +89,8 @@ class Control:
         self.lock = threading.Lock()
         self.results = {}
         self.base = Path(base_dir) if base_dir is not None else BASE
+        from contact_import_manager import ContactImportManager
+        self.contacts = ContactImportManager(self.base)
         self.feed_enabled = feed_enabled
         self.expected_receiver_id = expected_receiver_id
         from radio_actions import RadioActions
@@ -145,23 +147,52 @@ class Control:
             channels.append(dict(index=channel.index, name=channel.settings.name or ('Primary' if channel.index == 0 else 'Channel '+str(channel.index)),
                                  enabled=channel.role != 0, revision=revision(channel), fields=fields(copy.deepcopy(channel))))
         nodes = []
+        from contact_import_manager import imported_contact_ids
+        imported_contacts = imported_contact_ids(self.base)
         for value in list((iface.nodes or {}).values()):
             user = value.get('user') or {}
             if user.get('id'):
                 nodes.append(dict(id=user['id'], name=user.get('longName') or user.get('shortName') or user['id'],
-                                  last_heard=value.get('lastHeard'), battery=(value.get('deviceMetrics') or {}).get('batteryLevel')))
+                                  imported_contact=value.get('num') in imported_contacts,
+                                  last_heard=None if value.get('num') in imported_contacts else value.get('lastHeard'), battery=(value.get('deviceMetrics') or {}).get('batteryLevel')))
         return dict(connected=True, feed_allowed=self.feed_enabled and __import__('mf_feed').public_mf(iface), node_id=f'!{node.nodeNum:08x}', groups=groups, channels=channels,
                     nodes=sorted(nodes, key=lambda n:n['name'].lower()),
                     metadata=MessageToDict(iface.metadata) if iface.metadata else {}, actions=__import__('radio_actions').catalog())
 
+    def _solar_admission(self):
+        if any(job.get('status') in ('waiting', 'acknowledged') for job in self.actions.history()):
+            raise ValueError('Wait for existing radio requests to finish before remote administration')
+        if time.monotonic() - self.actions.last_sent < 60:
+            raise ValueError('Wait sixty seconds after the last radio action before remote administration')
+
     def dispatch(self, request):
         with self.lock:
             action = request.get('action')
+            if isinstance(action, str) and action.startswith('solar_'):
+                base = self.base
+                config_path = base / '.solar-control.json'
+                if not config_path.is_file():
+                    if action in ('solar_state', 'solar_report'):
+                        return dict(configured=False, message='Remote administration is not configured on this collector.')
+                    raise ValueError('Remote administration is not configured')
+                if not hasattr(self, 'solar_admin'):
+                    from remote_admin_fleet import RemoteAdminFleet
+                    self.solar_admin = RemoteAdminFleet(self.get_interface, base_dir=base,
+                        config=json.loads(config_path.read_text()), log=self.log, admission=self._solar_admission)
+                return self.solar_admin.dispatch(request)
+            if action in ('send', 'save', 'operation', 'contact_import') and hasattr(self, 'solar_admin') and self.solar_admin.busy():
+                raise ValueError('Wait for the pending remote-admin request to finish')
             if action in ('remote_read', 'remote_read_history'):
                 raise ValueError('PKI probing has been removed; historical measurements are retained')
             if action == 'operations':
                 return dict(operations=self.actions.history())
             iface = self.iface()
+            if action == 'contact_preview':
+                return self.contacts.preview(iface, request.get('url'))
+            if action == 'contact_import':
+                return self.contacts.apply(iface, request)
+            if action == 'contact_status':
+                return self.contacts.status(iface, request.get('request_id'))
             if action == 'role_profile':
                 # Read only already-cached configuration; never request radio data.
                 return dict(node_id=f'!{iface.localNode.nodeNum:08x}',

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import re
 import sqlite3
 import statistics
 import threading
@@ -237,9 +238,27 @@ def paired_metrics(pairs):
     return result
 
 
+def _telemetry_time_index(conn):
+    """Use the existing full time index; restored databases retain the fallback.
+
+    Selecting the sender index walks all of a receiver's historical telemetry
+    before filtering the requested window. Do not assume an index with this
+    name has the expected columns or includes every row.
+    """
+    name = 'idx_packets_collector_time'
+    definition = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='packets' AND name=?",
+        (name,)).fetchone()
+    if not definition or not definition[0] or re.search(r'\bWHERE\b', definition[0], re.I):
+        return ''
+    columns = [r[0] for r in conn.execute(
+        "SELECT name FROM pragma_index_info('idx_packets_collector_time') ORDER BY seqno")]
+    return ' INDEXED BY ' + name if columns == ['collector_time'] else ''
+
+
 def local_telemetry(conn, receiver_id, start, end):
-    rows = conn.execute('''SELECT collector_time,battery_level,voltage,channel_utilization,air_util_tx,uptime_seconds
-                           FROM packets WHERE from_num=? AND portnum='TELEMETRY_APP'
+    rows = conn.execute(f'''SELECT collector_time,battery_level,voltage,channel_utilization,air_util_tx,uptime_seconds
+                           FROM packets{_telemetry_time_index(conn)} WHERE from_num=? AND portnum='TELEMETRY_APP'
                            AND collector_time>=? AND collector_time<=?
                            AND COALESCE(observation_type,'LIVE')='LIVE'
                            ORDER BY collector_time DESC LIMIT 500''',

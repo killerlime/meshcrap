@@ -18,15 +18,24 @@
     const list=box.querySelector('[data-history]');list.replaceChildren();
     d.transitions.slice(-12).reverse().forEach(t=>list.append(el('li',`${new Date(t.time_utc).toLocaleString()} — LNA ${t.state==='ON'?'enabled':t.state==='OFF'?'disabled':'unknown'}`)));
   }
-  let pending=false;
+  let pending=false, readError=false;
+  const analysisVisible=()=>!document.hidden&&!!box?.getClientRects().length&&document.getElementById('dashboard-panel-filter')?.hidden!==true;
   window.addEventListener('dashboard:time-window',()=>{pending=true;refresh();});
   async function refresh(){
-    if(polling||busy||document.hidden)return;polling=true;pending=false;
+    if(polling||busy||document.hidden||!box)return false;polling=true;pending=false;
     const hours=window.getDashboardHours?.()||24;
     try{
-      const experiment=await get('/api/lna-experiment');await RFRefresh.ready();renderState(experiment);
-      const d=await get(`/api/lna-analysis?hours=${hours}`);if(hours===(window.getDashboardHours?.()||24))renderAnalysis(d);
-    }catch(e){note.textContent=e.message+' Previously shown values may be stale.';}
+      // Switch annotations are lightweight and also support the Graphs page.
+      const experiment=await get('/api/lna-experiment');await RFRefresh.ready();
+      if(document.hidden)return false;
+      renderState(experiment);
+      if(!analysisVisible()||hours!==(window.getDashboardHours?.()||24))return false;
+      const d=await get(`/api/lna-analysis?hours=${hours}`);await RFRefresh.ready();
+      if(!analysisVisible()||hours!==(window.getDashboardHours?.()||24))return false;
+      renderAnalysis(d);
+      if(readError){note.textContent='';readError=false;}
+      return true;
+    }catch(e){readError=true;note.textContent='LNA data could not refresh. Previously displayed comparisons may be stale.';return {ok:false};}
     finally{polling=false;if(pending)refresh();}
   }
   async function mark(value){
@@ -58,7 +67,7 @@
     const details=el('details');details.append(el('summary','Method and limitations'),el('p',d.method),el('p',d.limitations));analysis.append(details);
   }
   async function health(){
-    if(healthBusy||document.hidden)return;healthBusy=true;
+    if(healthBusy||document.hidden)return false;healthBusy=true;
     try{
       const d=await get('/api/self-test');const c=d.checks;let message,level;
       const failed=['collector_service','dashboard_service','gateway_service','database_live','receiver_socket'].filter(k=>!c[k]?.ok);
@@ -66,8 +75,8 @@
       else if(!c.recent_rf?.ok){level='warning';message='Mesh traffic is quiet. The collector is connected, but no recent RF packet was heard; this alone does not prove a collection fault.';}
       else {level='healthy';message='Collection healthy · Receiver connected · latest saved packet '+new Date(c.database_live.last_packet).toLocaleTimeString();}
       if(lastHealth&&lastHealth!=='healthy'&&level==='healthy')message='Collection recovered. '+message;
-      document.documentElement.dataset.collectionState=level;banner.dataset.level=level;banner.textContent=message;lastHealth=level;
-    }catch(e){document.documentElement.dataset.collectionState='fault';banner.dataset.level='fault';banner.textContent='Cannot check collection health. Dashboard connection may be unavailable; displayed data may be stale.';lastHealth='unreachable';}
+      document.documentElement.dataset.collectionState=level;banner.dataset.level=level;banner.textContent=message;lastHealth=level;return true;
+    }catch(e){document.documentElement.dataset.collectionState='fault';banner.dataset.level='fault';banner.textContent='Cannot check collection health. Dashboard connection may be unavailable; displayed data may be stale.';lastHealth='unreachable';return {ok:false};}
     finally{healthBusy=false;}
   }
   function init(){
@@ -84,6 +93,9 @@
     note=el('p');note.setAttribute('role','status');box.append(note);
     const history=el('details');history.append(el('summary','Recent state changes'));const list=el('ul');list.dataset.history='';history.append(list);box.append(history);
     analysis=el('section');analysis.className='lna-match';box.append(analysis);
+    const refreshOpened=()=>requestAnimationFrame(()=>{if(analysisVisible()){pending=true;refresh();}});
+    nav?.addEventListener('click',refreshOpened);
+    nav?.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key))refreshOpened();});
     refresh();health();RFRefresh.every('filter',refresh,60000);RFRefresh.every('health',health,30000,{host:'.lna-health',controls:false});
   }
   window.addEventListener('load',init);

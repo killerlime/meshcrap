@@ -25,6 +25,16 @@ jobs:
       - run: python tests/setup_labels.py
       - run: python tests/secondary_setup.py
       - run: python tests/collector_ownership.py
+      - run: python tests/collector_metadata.py
+      - run: python tests/test_contact_import.py
+      - run: python tests/test_contact_import_manager.py
+      - run: python tests/test_contact_routes.py
+      - run: node tests/test_node_contact.cjs
+      - run: python tests/admin_packet_privacy.py
+      - run: python tests/test_solar_remote_admin.py
+      - run: python tests/test_remote_admin_fleet.py
+      - run: python tests/test_solar_control_routes.py
+      - run: node tests/solar-control.cjs
       - run: python tests/message_channels.py
       - run: python tests/receiver_comparison.py
       - run: python tests/heywhatsthat_test.py
@@ -33,16 +43,32 @@ jobs:
       - run: python tests/survey_phone_test.py
       - run: python tests/survey_evidence_test.py
       - run: python tests/environment_evidence.py
-      - run: python tests/tropo_evidence.py
       - run: python tests/public_weather_cache.py
       - run: node tests/visible-poll.cjs
       - run: node tests/graph-math.cjs
       - run: python tests/graph_filters.py
+      - run: python tests/dashboard_data.py
+      - run: python tests/node_flyout_performance.py
+      - run: python tests/noc_performance.py
+      - run: python tests/analytics_cache.py
+      - run: python tests/lna_cache.py
+      - run: node tests/lna-refresh.cjs
       - run: node tests/mesh-simulator.cjs
       - run: node tests/role-model.cjs
       - run: node tests/refresh-controls.cjs
       - run: node tests/dashboard-refresh.cjs
+      - run: node tests/dashboard-navigation.cjs
       - run: node tests/conditional-read.cjs
+      - run: node tests/dashboard-reads.cjs
+      - run: node tests/dashboard-pages.cjs
+      - run: node tests/refresh-outcomes.cjs
+      - run: node tests/node-details.cjs
+      - run: node tests/flyout-refresh.cjs
+      - run: node tests/navigation-restore.cjs
+      - run: node tests/flyout-map.cjs
+      - run: node tests/survey-map.cjs
+      - run: node tests/map-coverage.cjs
+      - run: node tests/coverage-controls.cjs
       - run: node tests/traffic-simulation.cjs
       - run: node tests/map-report.cjs
       - run: python tests/relay_activity.py

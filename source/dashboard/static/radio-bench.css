@@ -1,0 +1,294 @@
+/* Radio bench: shared presentation only. Keep page geometry, controls and state owned by their existing code. */
+html.radio-bench,
+html.radio-bench[data-mode="dark"] {
+  color-scheme: dark;
+  --bg: #13191c;
+  --surface: #1b2327;
+  --surface-2: #202b31;
+  --surface-3: #2a363d;
+  --text: #e1e8e9;
+  --muted: #a9b9c0;
+  --border: #47585f;
+  --border-soft: #334249;
+  --bench-nav: #101619;
+  --good: #91c5a5;
+  --healthy: #a5c58e;
+  --warn: #e0bd7e;
+  --bad: #f09797;
+  --rf-good: #91c5a5;
+  --rf-caution: #e0bd7e;
+  --rf-fault: #f09797;
+  --bench-font: Consolas, "Liberation Mono", monospace;
+  --bench-heading: "Segoe UI", Arial, sans-serif;
+  --radius: 2px;
+  --card: var(--surface);
+  --panel: var(--surface);
+  --line: var(--border-soft);
+  --mesh-soft: color-mix(in srgb, var(--mesh) 12%, transparent);
+  --mesh-border: color-mix(in srgb, var(--mesh) 45%, var(--border));
+}
+html.radio-bench[data-mode="light"] {
+  color-scheme: light;
+  --bg: #edf0f0;
+  --surface: #f8fafa;
+  --surface-2: #e1e7e7;
+  --surface-3: #d5dfe1;
+  --text: #202c31;
+  --muted: #53656c;
+  --border: #a6b5ba;
+  --border-soft: #bdc9cc;
+  --bench-nav: #e1e7e7;
+  --good: #266b45;
+  --healthy: #436529;
+  --warn: #805213;
+  --bad: #ae3338;
+  --rf-good: #266b45;
+  --rf-caution: #805213;
+  --rf-fault: #ae3338;
+}
+html.radio-bench:not([data-appearance]),
+html.radio-bench[data-appearance="bench"] { --mesh: #8ac6d0; --theme-secondary: #8ac6d0; }
+html.radio-bench[data-mode="light"][data-appearance="bench"] { --mesh: #196d7c; --theme-secondary: #196d7c; }
+html.radio-bench body {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+  font-family: var(--bench-font);
+  font-size: 13px;
+  line-height: 1.5;
+  text-shadow: none;
+}
+html.radio-bench :is(h1,h2,h3,h4,legend,.console-panel-heading,.telemetry-node) {
+  font-family: var(--bench-heading);
+  color: var(--text);
+  text-shadow: none;
+  letter-spacing: normal;
+}
+html.radio-bench h1 { font-size: 23px; font-weight: 600; }
+html.radio-bench h2 { font-size: 18px; font-weight: 600; }
+html.radio-bench h3 { font-size: 15px; font-weight: 600; }
+html.radio-bench :is(.muted,small,.subtitle,.siteinfo,dt,.label,.intro,.eyebrow,.telemetry-site-note) { color: var(--muted); }
+html.radio-bench :is(.muted,.label,.eyebrow) { text-transform: none; letter-spacing: normal; }
+html.radio-bench a { color: var(--mesh); }
+html.radio-bench :is(button,input,select,textarea) { font-family: inherit; }
+html.radio-bench button { border-radius: 2px !important; text-shadow: none; box-shadow: none; }
+html.radio-bench button:where(:not(.bad):not(.resume)) { color: var(--text); background-color: var(--surface-2); border-color: var(--border); }
+html.radio-bench button.primary { color: var(--mesh); background: var(--mesh-soft); border-color: var(--mesh-border); }
+html.radio-bench button:disabled { cursor: not-allowed; }
+html.radio-bench :is(input:not([type="checkbox"]):not([type="radio"]),textarea,select,option) {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+  border-radius: 2px !important;
+}
+html.radio-bench :is(input[type="checkbox"],input[type="radio"]) { accent-color: var(--mesh); }
+html.radio-bench :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible { outline: 2px solid var(--mesh); outline-offset: 3px; }
+html.radio-bench :is(.card,article,fieldset,.console-feed,.rf-secondary-details,.insight-card,.explorer-card) {
+  background: transparent !important;
+  color: var(--text);
+  border-radius: 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--border-soft) !important;
+  box-shadow: none !important;
+}
+html.radio-bench :is(.card,article,.console-feed) { padding: 16px 0; }
+html.radio-bench fieldset { padding: 14px 0; }
+html.radio-bench :is(.card h2,.card h3,header h1,.telemetry-node)::before,
+html.radio-bench .topstats .card::after { content: none; display: none; }
+html.radio-bench :is(.detail-stat,.noc-record,.receiver-live-item,.console-metric,.metric,.tile,.insight-metric,.traffic-sim-summary>div) {
+  background: var(--surface) !important;
+  color: var(--text);
+  border: 0 !important;
+  border-bottom: 1px solid var(--border-soft) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+html.radio-bench :is(.big,.console-metric dd,.metric strong,.detail-value,.telemetry-big) {
+  font-family: var(--bench-font);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+html.radio-bench :is(.big,.console-metric dd,.metric strong) { font-size: 26px; }
+html.radio-bench table { font-family: var(--bench-font); font-variant-numeric: tabular-nums; }
+html.radio-bench :is(td,th) { border-color: var(--border-soft) !important; }
+html.radio-bench thead th { background: var(--surface) !important; color: var(--muted); }
+html.radio-bench tbody tr:hover { background: var(--mesh-soft); }
+html.radio-bench :is(.node-table-scroll,.scroll,.rf-recent-table-wrap,.table-wrap) { border-radius: 0 !important; border-color: var(--border-soft); }
+html.radio-bench :is(.node-open,.rf-recent-node,.recent-node-name) { font-family: var(--bench-font); font-weight: 500; }
+html.radio-bench :is(.node-table-scroll,.rf-recent-table-wrap) :is(th,td) { padding: 9px 10px; }
+html.radio-bench .rf-recent-table :is(th,td):first-child { background: var(--surface); }
+html.radio-bench :is(.rf-refresh-controls,.lna-health) { background: var(--surface) !important; color: var(--text); border-radius: 2px !important; }
+html.radio-bench .rf-refresh-controls { border-color: var(--border-soft); }
+html.radio-bench .insight-metric strong { color: var(--mesh); }
+html.radio-bench :is(.insight-label,.insight-toolbar span,.insight-sub) { color: var(--muted); }
+html.radio-bench .insight-advice .advice-state { color: var(--warn); }
+html.radio-bench .insight-advice.good .advice-state { color: var(--good); }
+html.radio-bench .insight-advice.neutral .advice-state { color: var(--muted); }
+html.radio-bench .rf-sniffer .sniffer-separate { color: var(--muted); border-color: var(--border); border-radius: 2px; }
+
+/* Main shell: retain sidebar, saved ordering, collapse and small-screen behavior. */
+html.radio-bench .rb-dashboard > header { background: var(--surface) !important; box-shadow: none; border-bottom-color: var(--border-soft); }
+html.radio-bench .rf-sidebar { background: var(--bench-nav) !important; box-shadow: none; border-color: var(--border-soft); }
+html.radio-bench .rf-sidebar-heading strong { color: var(--text); font: 600 19px var(--bench-heading); }
+html.radio-bench .rf-sidebar-links { gap: 1px; }
+html.radio-bench .rf-sidebar-links :is(button,a) { font-size: 12px; background: transparent; border: 0; padding-top: 7px; padding-bottom: 7px; }
+html.radio-bench .rf-sidebar-links :is(button,a)[aria-current="page"],
+html.radio-bench .rf-sidebar-flyout nav button[aria-current="page"] {
+  color: var(--mesh) !important;
+  background: var(--mesh-soft) !important;
+  box-shadow: inset 2px 0 var(--mesh);
+  border: 0 !important;
+}
+html.radio-bench .rf-nav-row[data-page="sniffer"] { border-top: 1px solid var(--border-soft); }
+html.radio-bench .rf-nav-row[data-page="sniffer"] .rf-nav-page:not([aria-current="page"]) { color: var(--muted); background: transparent; }
+html.radio-bench :is(.rf-sidebar-flyout,.rf-menu-items,.rf-appearance .appearance-picker) {
+  background: var(--surface) !important;
+  color: var(--text);
+  border: 1px solid var(--border) !important;
+  border-radius: 2px !important;
+  box-shadow: 0 4px 12px #0003;
+}
+html.radio-bench .appearance-picker select { border-radius: 2px; }
+html.radio-bench .dashboard-panel iframe { border-radius: 2px !important; border-color: var(--border-soft) !important; background: var(--bg) !important; }
+
+/* Readings remain buttons: drill-down and keyboard behavior are unchanged. */
+html.radio-bench .rf-metrics { gap: 0; border-top: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft); }
+html.radio-bench .rf-focus .rf-metric,
+html.radio-bench.rf-focus .rf-metric {
+  background: transparent !important;
+  border: 0 !important;
+  border-right: 1px solid var(--border-soft) !important;
+  border-radius: 0 !important;
+  padding: 15px 16px;
+  gap: 5px;
+}
+html.radio-bench.rf-focus .rf-metric:last-child { border-right: 0 !important; }
+html.radio-bench.rf-focus .rf-metric:hover { background: var(--mesh-soft) !important; }
+html.radio-bench .rf-metric strong { font: 500 27px/1.2 var(--bench-font); letter-spacing: normal; }
+html.radio-bench .rf-metric-label { font-size: 12px; }
+html.radio-bench .rf-trend { background: transparent; border: 0; border-bottom: 1px solid var(--border-soft); border-radius: 0; padding: 12px 0; }
+html.radio-bench .rf-trend-caution { border-left: 2px solid var(--warn); padding-left: 12px; }
+html.radio-bench .rf-secondary-details > summary { padding: 12px 0; font: 600 15px/1.5 var(--bench-heading); }
+html.radio-bench .rf-secondary-body { padding: 0 0 14px; }
+html.radio-bench .rf-secondary-body .topstats .card { padding: 12px 10px; border-top: 0 !important; border-bottom: 1px solid var(--border-soft) !important; }
+html.radio-bench .rf-recent-card { padding: 16px 0 !important; }
+html.radio-bench :is(.rf-stored-history,[aria-label="Local receiver"]) {
+  background: transparent !important;
+  border: 0 !important;
+  border-top: 1px solid var(--border-soft) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 16px 0 !important;
+}
+html.radio-bench .console-toolbar[aria-label="Choose node to control"] button[aria-pressed="true"] {
+  color: var(--mesh);
+  background: var(--mesh-soft);
+  border-color: var(--mesh-border);
+  box-shadow: inset 0 -2px var(--mesh);
+}
+
+/* Flyouts and confirmation dialogs stay opaque; do not alter modal/focus/scroll mechanics. */
+html.radio-bench dialog:not(#idleSaver) {
+  background: var(--surface) !important;
+  color: var(--text);
+  border-color: var(--border) !important;
+  border-radius: 2px !important;
+  box-shadow: 0 5px 18px #0004;
+}
+html.radio-bench .telemetry-drawer { border-radius: 0 !important; box-shadow: -4px 0 14px #0004; }
+html.radio-bench .telemetry-head { background: var(--surface) !important; border-color: var(--border-soft); padding: 16px 18px; }
+html.radio-bench .telemetry-node { font-size: 21px; font-weight: 600; }
+html.radio-bench .telemetry-section-title { color: var(--text); font: 600 14px/1.5 var(--bench-heading); text-transform: none; letter-spacing: normal; }
+html.radio-bench .telemetry-row { border-color: var(--border-soft); }
+html.radio-bench .telemetry-value { font-family: var(--bench-font); }
+html.radio-bench :is(.telemetry-battery,.telemetry-battery-fill) { border-radius: 1px; }
+html.radio-bench .telemetry-battery { background: var(--surface-3); }
+html.radio-bench :is(.leaflet-popup-content-wrapper,.leaflet-popup-tip,.leaflet-tooltip.node-hover-card) { background: var(--surface) !important; color: var(--text); border-color: var(--border) !important; border-radius: 2px; box-shadow: 0 3px 10px #0003; }
+html.radio-bench :is(.leaflet-popup-content,.node-hover-card) { font-family: var(--bench-font); color: var(--text); }
+html.radio-bench .leaflet-popup-close-button { color: var(--muted); }
+
+/* Independent control documents share the same visual rules, including direct visits. */
+html.radio-bench .rb-controls :is(header,output) { background: transparent !important; color: var(--text); }
+html.radio-bench .rb-controls :is(legend,.job-state) { color: var(--mesh); }
+html.radio-bench .rb-controls :is(output,pre) { background: var(--surface) !important; border-radius: 2px; }
+html.radio-bench .rb-controls details { border-color: var(--border-soft); }
+html.radio-bench .rb-controls #newer { border-color: var(--warn); }
+html.radio-bench .rb-controls .bar > button { min-height: 40px; }
+html.radio-bench .rb-controls dialog { padding: 20px; }
+html.radio-bench .rb-messages .sender { color: var(--mesh); font: 600 16px var(--bench-heading); }
+html.radio-bench .rb-messages .message { font-family: var(--bench-heading); font-size: 15px; }
+html.radio-bench .rb-comparison h1 { font-size: 24px; letter-spacing: normal; }
+html.radio-bench .rb-comparison .metric { padding: 15px; }
+html.radio-bench .rb-comparison .badge { border-radius: 2px; border-color: var(--border); }
+html.radio-bench .rb-comparison .badge.online { color: var(--good); }
+html.radio-bench .rb-comparison .badge.offline { color: var(--warn); }
+html.radio-bench .rb-comparison .hop-list span { background: var(--surface); border-radius: 2px; }
+html.radio-bench .rb-survey { font-size: 15px; }
+html.radio-bench .rb-survey > section { border: 0; border-top: 1px solid var(--border-soft); border-radius: 0; background: transparent; padding: 18px 0; }
+html.radio-bench .rb-survey .notice { border-color: var(--warn); }
+html.radio-bench .rb-simulator :is(header,section,details) { background: transparent !important; border-color: var(--border-soft); border-radius: 2px; box-shadow: none; }
+
+/* The separately hosted receiver inherits this sheet when embedded. Its canvas
+   renderer uses fixed signal colors, so keep its plots on an instrument-dark surface. */
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .summary {
+  background: var(--surface-2); color: var(--text); border: 0;
+  border-left: 2px solid var(--mesh); border-radius: 2px;
+}
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .panel {
+  background: transparent; color: var(--text); border: 0;
+  border-top: 1px solid var(--border-soft); border-radius: 0; box-shadow: none;
+}
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .metrics span { color: var(--muted); }
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .metrics strong { color: var(--text); font-weight: 500; }
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .badge {
+  --bench-badge: var(--warn);
+  color: var(--bench-badge); background: color-mix(in srgb,var(--bench-badge) 12%,var(--surface));
+  border: 1px solid color-mix(in srgb,var(--bench-badge) 45%,var(--border-soft)); border-radius: 2px;
+}
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .badge.live { --bench-badge: var(--good); }
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .badge.offline { --bench-badge: var(--bad); }
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) #control-status { color: var(--good); }
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) tbody tr.selected {
+  background: var(--mesh-soft); outline: 1px solid var(--mesh-border); outline-offset: -1px;
+}
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) :is(canvas,.legend) { background: #13191c; }
+html.radio-bench:has(section.metrics[aria-label="Receiver totals"]) .legend { padding: 6px 8px; }
+
+/* The physical display keeps its existing geometry, cursor, touch controls and black idle screen. */
+html.radio-bench .rb-lcd { font-family: var(--bench-heading); }
+html.radio-bench .rb-lcd :is(header,footer,#mapPanel) { background: var(--surface) !important; border-color: var(--border-soft); }
+html.radio-bench .rb-lcd h1 { font-size: 19px; }
+html.radio-bench .rb-lcd .value { font-family: var(--bench-font); }
+html.radio-bench .rb-lcd #idleSaver { background: #000 !important; }
+
+@media (max-width:700px), (pointer:coarse) {
+  html.radio-bench :is(button,summary,.rf-sidebar-links a) { min-height: 44px; }
+  html.radio-bench .rb-controls .bar > button { min-height: 44px; }
+  html.radio-bench :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea) { font-size: 16px; }
+  html.radio-bench .rf-sidebar-links :is(button,a) { font-size: 13px; }
+  html.radio-bench.rf-focus .rf-metric { padding: 13px 12px; }
+  html.radio-bench .rf-metric strong { font-size: 25px; }
+  html.radio-bench .rb-lcd :is(button,summary) { min-height: 40px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  html.radio-bench .telemetry-drawer { transition: none; }
+}
+
+/* Keep simulator evidence legible in both modes without changing its meaning. */
+html.radio-bench .rb-simulator #network { background: var(--surface); border-radius: 2px; }
+html.radio-bench .rb-simulator #network text { fill: var(--text); }
+html.radio-bench .rb-simulator #network path { stroke: var(--good); }
+html.radio-bench .rb-simulator #network path.broken { stroke: var(--warn); }
+html.radio-bench .rb-simulator #network circle { fill: var(--surface-2); stroke: var(--mesh); }
+/* The supplied-terrain figure uses fixed green/amber/gray inline strokes and a matching written legend. */
+html.radio-bench .rb-simulator #node-builder svg { background: #162124; border-radius: 2px; }
+html.radio-bench .rb-simulator #node-builder svg text { fill: #e1e8e9; }
+html.radio-bench .rb-simulator #error { color: var(--bad); }
+html.radio-bench .rb-simulator footer { color: var(--muted); }
+
+/* The embedded sniffer's receiver label has legacy inline presentation. */
+html.radio-bench #dashboard-panel-sniffer > .console-toolbar > span {
+  color: var(--muted) !important;
+  border-color: var(--border) !important;
+  border-radius: 2px !important;
+}

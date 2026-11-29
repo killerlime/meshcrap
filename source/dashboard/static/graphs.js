@@ -13,7 +13,7 @@
   const correlations=el('section',null,'card'),summary=el('p'),table=el('table'),head=el('thead'),tr=el('tr'),body=el('tbody');for(const t of ['Compare','LNA','r','Paired hours'])tr.append(el('th',t));head.append(tr);table.append(head,body);const scroller=el('div');scroller.style.overflowX='auto';scroller.append(table);
   correlations.append(el('h3','Relationships to explore'),summary,scroller,el('p','r: −1 = opposite movement, +1 = similar movement. Association does not prove a cause or reachability. Traffic, weather and relay changes may affect both.'));
   const details=el('details'),hourly=el('div'),hourTable=el('table'),hourHead=el('thead'),hourTr=el('tr'),hourBody=el('tbody');for(const label of ['Hour','LNA','Observed min','Packets / hr','Direct / hr','Nodes','Use'])hourTr.append(el('th',label));hourHead.append(hourTr);hourTable.append(hourHead,hourBody);hourly.style.cssText='overflow:auto;max-height:380px';hourly.append(hourTable);details.append(el('summary','Hourly data & exclusions'),hourly);panel.append(correlations,details);main.append(panel);nav.append(tab);
-  let busy=false,pending=false;
+  let inFlight=null;
   const definitions=[['Unique nodes ↔ signal','unique_nodes','median_snr'],['Direct reception ↔ signal','direct_per_observed_hour','median_snr'],['Channel utilization ↔ bad packets','channel_utilization','rx_bad_share_pct'],['Unique nodes ↔ reception rate','unique_nodes','packets_per_observed_hour']];
   function render(data){
    const points=data.timeline.map(r=>({...r,packets_per_node_hour:window.RFGraphMath.nodeIntensity(r)}));if(points.length&&Date.parse(data.generated)>Date.parse(points.at(-1).hour))points.push({hour:data.generated,comparison_eligible:false});
@@ -29,10 +29,35 @@
    hourBody.replaceChildren();for(const r of data.timeline){const row=el('tr');for(const v of [new Date(r.hour).toLocaleString(undefined,{timeZoneName:'short'}),r.lna_state,r.observed_minutes,r.packets_per_observed_hour==null?'—':r.packets_per_observed_hour.toFixed(1),r.direct_per_observed_hour==null?'—':r.direct_per_observed_hour.toFixed(1),r.unique_nodes??'—',r.comparison_eligible?'Included':(r.exclusion_reasons||[]).join(', ')||'Excluded'])row.append(el('td',String(v)));hourBody.append(row);}
    if(!eligible.length)status.textContent+=' · no eligible observations; gaps remain blank';
   }
-  async function load(){if(panel.hidden||document.hidden)return;if(busy){pending=true;return;}busy=true;pending=false;const hours=window.getDashboardHours?.()||24,selectedMode=mode.value,selectedGroup=group.value;status.textContent='Loading graphs…';try{const [r,state]=await Promise.all([fetch('/api/rf-health-hourly?hours='+hours+'&device_mode='+encodeURIComponent(selectedMode)+'&node_group='+encodeURIComponent(selectedGroup),{signal:AbortSignal.timeout(25000)}),fetch('/api/lna-experiment',{signal:AbortSignal.timeout(15000)})]);if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();if(hours!==(window.getDashboardHours?.()||24)||selectedMode!==mode.value||selectedGroup!==group.value){pending=true;return;}if(state.ok)window.LnaSwitches?.update((await state.json()).transitions||[]);render(data);}catch(e){status.textContent='Could not refresh. Previous graphs remain visible.';console.error('Graphs',e);}finally{busy=false;if(pending)load();}}
-  tab.addEventListener('click',()=>{main.querySelectorAll('.dashboard-panel').forEach(p=>p.hidden=p!==panel);nav.querySelectorAll('[role=tab]').forEach(b=>{b.setAttribute('aria-selected',String(b===tab));b.tabIndex=b===tab?0:-1;});load();});nav.addEventListener('click',e=>{if(e.target.closest('[role=tab]')!==tab)panel.hidden=true;});
-  for(const filter of [mode,group])filter.addEventListener('change',()=>{try{localStorage.setItem('rf.graphFilters',JSON.stringify({mode:mode.value,group:group.value}));}catch(_){}load();});
-  window.addEventListener('dashboard:time-window',load);window.RFRefresh?.every('graphs',load,120000,{label:'Graphs'});
+  function selectedPath(){let path='/api/rf-health-hourly?hours='+(window.getDashboardHours?.()||24);if(mode.value!=='ALL')path+='&device_mode='+encodeURIComponent(mode.value);if(group.value!=='all')path+='&node_group='+encodeURIComponent(group.value);return path;}
+  async function read(path){const response=await fetch(path,{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('HTTP '+response.status);return response.json();}
+  function load(){
+   if(panel.hidden||document.hidden)return Promise.resolve(false);
+   if(inFlight)return inFlight;
+   if(navigator.onLine===false){status.textContent='Offline. Previous graphs remain visible.';return Promise.resolve(false);}
+   inFlight=(async()=>{
+    while(!panel.hidden&&!document.hidden){
+     const path=selectedPath();status.textContent='Loading graphs…';
+     try{
+      const [data,state]=await Promise.all([window.DashboardReads?window.DashboardReads.json(path):read(path),read('/api/lna-experiment')]);
+      if(panel.hidden||document.hidden)return false;
+      // Filters can change while either the data or annotation request is pending.
+      if(path!==selectedPath())continue;
+      window.LnaSwitches?.update(state.transitions||[]);render(data);return true;
+     }catch(e){
+      if(panel.hidden||document.hidden)return false;
+      if(path!==selectedPath())continue;
+      status.textContent='Could not refresh. Previous graphs remain visible.';throw e;
+     }
+    }
+    return false;
+   })().finally(()=>{inFlight=null;});
+   return inFlight;
+  }
+  const loadFromControl=()=>{load().catch(()=>{});};
+  tab.addEventListener('click',()=>{main.querySelectorAll('.dashboard-panel').forEach(p=>p.hidden=p!==panel);nav.querySelectorAll('[role=tab]').forEach(b=>{b.setAttribute('aria-selected',String(b===tab));b.tabIndex=b===tab?0:-1;});loadFromControl();});nav.addEventListener('click',e=>{if(e.target.closest('[role=tab]')!==tab)panel.hidden=true;});
+  for(const filter of [mode,group])filter.addEventListener('change',()=>{try{localStorage.setItem('rf.graphFilters',JSON.stringify({mode:mode.value,group:group.value}));}catch(_){}loadFromControl();});
+  window.addEventListener('dashboard:time-window',loadFromControl);window.RFRefresh?.every('graphs',load,120000,{label:'Graphs'});
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix='meshcrap-test-') as directory:
         import app
         app.app.config['TESTING']=True
         client=app.app.test_client();failures=[]
-        for route in ('/','/api/summary','/api/map','/api/coverage','/api/coverage-survey','/api/noc',
+        for route in ('/','/solar-control','/remote-admin','/api/summary','/api/map','/api/coverage','/api/coverage-survey','/api/noc',
                       '/api/channel-messages','/api/rf-environment','/api/rf-health-hourly','/api/lna-experiment',
                       '/api/lna-analysis','/api/hq-weather','/api/recovery-health','/survey-companion',
                       '/api/node-control/session','/api/mobile-access','/api/potato-feed/status','/api/role-comparison?hours=24',
@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(prefix='meshcrap-test-') as directory:
                 failures.append((route,repr(error)))
         assert client.post('/api/coverage-survey',json={}).status_code in (401,403)
         assert client.get('/api/msp-ingestors').status_code==501
+        assert client.get('/api/solar-control/report').status_code==401
         assert client.get('/api/potato-feed/status').get_json()['enabled'] is False
         with sqlite3.connect(data/'mesh.db') as db:
             assert db.execute('SELECT count(*) FROM nodes').fetchone()[0]==0
@@ -50,6 +51,15 @@ with tempfile.TemporaryDirectory(prefix='meshcrap-test-') as directory:
             assert collector.db.execute('SELECT count(*) FROM packets').fetchone()[0]==1
             assert collector.db.execute('SELECT node_id FROM nodes WHERE node_num=?',(0x23456789,)).fetchone()[0]=='!23456789'
             assert json.loads(collector.db.execute('SELECT raw_json FROM packets').fetchone()[0])['decoded']['user']['longName']=='Synthetic receiver'
+            admin_packet={'from':0x23456789,'fromId':'!23456789','to':0x12345678,
+                'id':124,'rxTime':int(time.time()),'pkiEncrypted':True,
+                'decoded':{'portnum':'ADMIN_APP','requestId':123,'payload':b'private-admin-body',
+                           'admin':{'sessionPasskey':'private-session','raw':'private-protobuf'}},
+                'raw':'private-raw-packet','futureUnknownField':'private-future-secret'}
+            collector.on_receive(admin_packet, radio)
+            stored=collector.db.execute('SELECT raw_json FROM packets WHERE packet_id=124').fetchone()[0]
+            assert 'private-' not in stored and json.loads(stored)['_adminPayloadRedacted'] is True
+            assert admin_packet['decoded']['payload']==b'private-admin-body'
             assert client.get('/api/summary').status_code==200
             assert client.get('/api/map').status_code==200
         finally:

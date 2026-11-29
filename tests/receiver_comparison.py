@@ -1,4 +1,5 @@
 """Synthetic dual-receiver matching, bootstrap exclusion and control isolation."""
+import contextlib
 import importlib.util
 import json
 import math
@@ -70,6 +71,62 @@ class ReceiverComparisonTests(unittest.TestCase):
         self.store.snapshot_nodes(iface)
         self.assertEqual(self.store.db.execute('SELECT count(*) FROM nodes').fetchone()[0], 1)
         self.assertEqual(self.store.db.execute('SELECT count(*) FROM packets').fetchone()[0], 0)
+
+    def contact_provenance(self, base, numbers):
+        with contextlib.closing(sqlite3.connect(base/'contact-imports.sqlite3')) as db:
+            db.execute('CREATE TABLE imported_contacts(node_num INTEGER PRIMARY KEY, first_attempt_at REAL NOT NULL)')
+            db.executemany('INSERT INTO imported_contacts VALUES(?,?)', [(number, 1) for number in numbers])
+            db.commit()
+
+    def test_imported_contact_snapshot_preserves_measured_history_and_real_rf(self):
+        measured, new_contact, ordinary = 0x34567890, 0x45678901, 0x56789012
+        self.contact_provenance(self.store.BASE_DIR, [measured, new_contact])
+        self.store.db.execute('INSERT INTO nodes(node_num,node_id,last_heard) VALUES(?,?,?)',
+                              (measured, '!34567890', 100))
+        self.store.db.execute('INSERT INTO packets(collector_time,packet_id,raw_json) VALUES(?,?,?)',
+                              (self.comparison.iso(100), 1, '{}'))
+        self.store.db.commit()
+        before = self.store.db.execute('SELECT * FROM packets').fetchall()
+        iface = SimpleNamespace(localNode=SimpleNamespace(nodeNum=int(self.secondary_id[1:],16)),
+            nodes={f'!{number:08x}': dict(num=number, user=dict(id=f'!{number:08x}', longName='Example contact'),
+                   lastHeard=999) for number in (measured, new_contact, ordinary)})
+        self.store.snapshot_nodes(iface)
+        heard = dict(self.store.db.execute('SELECT node_num,last_heard FROM nodes'))
+        self.assertEqual(heard, {measured:100, new_contact:None, ordinary:999})
+        self.assertEqual(self.store.db.execute('SELECT * FROM packets').fetchall(), before)
+        self.assertEqual(iface.nodes['!34567890']['lastHeard'], 999)
+        packet = dict(id=2, rxTime=150, **{'from':measured}, fromId='!34567890', to=0xffffffff,
+                      rxSnr=3, rxRssi=-90, transportMechanism='TRANSPORT_LORA', _collectorObservationType='LIVE',
+                      decoded=dict(portnum='TEXT_MESSAGE_APP', text='Synthetic local test'))
+        self.store.on_receive(packet, iface)
+        self.store.snapshot_nodes(iface)
+        self.assertEqual(self.store.db.execute('SELECT last_heard FROM nodes WHERE node_num=?',(measured,)).fetchone()[0],150)
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM packets').fetchone()[0],2)
+        self.assertEqual(self.store.db.execute('SELECT rx_time,rx_snr,rx_rssi,observation_type FROM packets WHERE packet_id=2').fetchone(),
+                         (150,3,-90,'LIVE'))
+        self.assertEqual(self.store.db.execute('PRAGMA quick_check').fetchone()[0],'ok')
+
+    def test_primary_contact_provenance_does_not_apply_to_secondary_snapshot(self):
+        self.contact_provenance(self.data, [0x34567890])
+        primary_before = (self.data/'contact-imports.sqlite3').read_bytes()
+        iface = SimpleNamespace(nodes={'!34567890':dict(num=0x34567890,
+                    user=dict(id='!34567890',longName='Example mobile'),lastHeard=123)})
+        self.store.snapshot_nodes(iface)
+        self.assertEqual(self.store.db.execute('SELECT last_heard FROM nodes').fetchone()[0],123)
+        self.assertFalse((self.store.BASE_DIR/'contact-imports.sqlite3').exists())
+        self.assertEqual((self.data/'contact-imports.sqlite3').read_bytes(),primary_before)
+
+    def test_unreadable_contact_provenance_suppresses_cached_timestamps(self):
+        (self.store.BASE_DIR/'contact-imports.sqlite3').write_bytes(b'Synthetic corrupt audit')
+        self.store.db.execute('INSERT INTO nodes(node_num,last_heard) VALUES(?,?)',(0x34567890,100))
+        self.store.db.commit()
+        iface = SimpleNamespace(nodes={'!34567890':dict(num=0x34567890,
+                    user=dict(id='!34567890',longName='Example mobile'),lastHeard=999)})
+        self.store.snapshot_nodes(iface)
+        self.assertEqual(self.store.db.execute('SELECT last_heard FROM nodes').fetchone()[0],100)
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM packets').fetchone()[0],0)
+        self.assertEqual(self.store.db.execute("SELECT message FROM collector_events WHERE event_type='CONTACT_PROVENANCE_UNAVAILABLE'").fetchall(),
+                         [('ValueError',)])
 
     def test_matching_uses_payload_sender_destination_not_local_slot(self):
         left, right = self.packet(100), self.packet(101, channel=7)

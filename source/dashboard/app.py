@@ -8,6 +8,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
 from node_summary import summarize_nodes
+from rf_evidence import rf_sql
 from coverage_areas import AREAS, contains, clipped_bounds
 from system_health import host_health, reception_health
 
@@ -196,7 +197,7 @@ def summary():
         FROM packets
     """).fetchone()[0]
 
-    remote_totals = conn.execute("""SELECT COUNT(*) AS packets, MAX(p.collector_time) AS last_packet FROM packets p WHERE p.from_num IS NOT NULL AND p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE @@RECEIVER_NUM@@ END AND COALESCE(p.observation_type,'LIVE')='LIVE'""").fetchone()
+    remote_totals = conn.execute("""SELECT COUNT(*) AS packets, MAX(p.collector_time) AS last_packet FROM packets p WHERE p.from_num IS NOT NULL AND p.from_num != @@RECEIVER_NUM@@ AND COALESCE(p.observation_type,'LIVE')='LIVE'""").fetchone()
 
     total_nodes = conn.execute("""
         SELECT COUNT(*)
@@ -241,6 +242,65 @@ def summary():
 # Node detail
 # ------------------------------------------------------------
 
+def node_detail_predicate():
+    # These ASCII-letter keys are literal or use JSON Unicode escapes. Keep
+    # Unicode-escaped/nontext records; Python still decides duplicate/legacy keys.
+    return """(typeof(raw_json)!='text' OR instr(raw_json,char(92)||'u')>0
+        OR instr(raw_json,'"position"')>0 OR instr(raw_json,'"environmentMetrics"')>0)"""
+
+
+def node_packet_index(conn, column, rf_only=False):
+    """Prefer verified sender indexes; absent or mismatched indexes are optional."""
+    choices = {'from_num': [('idx_packets_from_num', ['from_num'], None)],
+               'from_id': [('idx_packets_from_id', ['from_id'], None)],
+               'from_num_portnum': [('idx_packets_node_details', ['from_num','portnum'], node_detail_predicate()),
+                                   ('idx_packets_from_num_portnum', ['from_num','portnum'], None),
+                                   ('idx_packets_from_num', ['from_num'], None)]}[column]
+    if rf_only and column == 'from_id':
+        choices.insert(0, ('idx_packets_rf_from_id', ['from_id'], rf_sql('p').replace('p.', '')))
+    indexes = conn.execute('PRAGMA index_list(packets)').fetchall()
+    normalize = lambda sql: ' '.join(sql.strip().rstrip(';').split())
+    for name, expected, predicate in choices:
+        if not any(row['name'] == name and bool(row['partial']) == bool(predicate) for row in indexes):
+            continue
+        fields = conn.execute('PRAGMA index_info(' + name + ')').fetchall()
+        if [row['name'] for row in fields] != expected:
+            continue
+        if predicate:
+            actual = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()
+            required = 'CREATE INDEX '+name+' ON packets('+','.join(expected)+') WHERE '+predicate
+            if not actual or normalize(actual['sql']) != normalize(required):
+                continue
+        return ' INDEXED BY ' + name
+    return ''
+
+
+def node_packet_selection(conn, node, predicate='1=1', params=(), latest=False):
+    """Match the original name/ID/orphan-ID union through sender indexes.
+
+    The latest query takes one qualifying row from each branch, then its caller
+    chooses the largest row ID. History uses the full union, with no row limit.
+    """
+    identities = conn.execute('SELECT node_num FROM nodes WHERE long_name=? OR node_id=?',
+                              (node, node)).fetchall()
+    selectors = []
+    if len(identities) == 1:
+        selectors.append(('from_num', 'p.from_num=?', [identities[0]['node_num']]))
+    elif identities:
+        selectors.append(('from_num', 'p.from_num IN (SELECT node_num FROM nodes WHERE long_name=? OR node_id=?)',
+                          [node, node]))
+    selectors.append(('from_id', 'p.from_id=?', [node]))
+    branches, values = [], []
+    for column, selection, selected in selectors:
+        branch = ('SELECT p.row_id FROM packets p' + node_packet_index(conn, column, rf_only=(predicate == rf_sql('p')))
+                  + ' WHERE (' + selection + ') AND (' + predicate + ')')
+        if latest:
+            branch = 'SELECT row_id FROM (' + branch + ' ORDER BY p.row_id DESC LIMIT 1)'
+        branches.append(branch)
+        values.extend(selected + list(params))
+    return 'p.row_id IN (' + ' UNION '.join(branches) + ')', values
+
+
 @app.route("/api/node")
 def node_detail():
 
@@ -282,8 +342,9 @@ def node_detail():
 
         FROM nodes n
 
-        LEFT JOIN sites s
-            ON s.node_long_name=n.long_name
+        LEFT JOIN sites s ON s.site_id=(
+            SELECT site_id FROM sites WHERE node_long_name=n.long_name
+            ORDER BY updated_at DESC,site_id LIMIT 1)
 
         WHERE n.long_name=?
            OR n.node_id=?
@@ -291,8 +352,14 @@ def node_detail():
         LIMIT 1
     """, (node, node)).fetchone()
 
-    summaries = summarize_nodes(conn, start.isoformat(), filt, fparams, now)
     identity = info['node_num'] if info else None
+    if identity is None and node.startswith('!') and len(node) == 9:
+        try:
+            identity = int(node[1:], 16)
+        except ValueError:
+            pass
+    # A node flyout must not aggregate every other node in the selected window.
+    summaries = summarize_nodes(conn, start.isoformat(), filt, fparams, now, node_num=identity) if identity is not None else []
     d = next((r for r in summaries if
               (identity is not None and r['from_num'] == identity) or r['node_id'] == node),
              dict(packets=0, rf_packets=0, signal_samples=0, known_hop_packets=0,
@@ -358,6 +425,7 @@ def history():
 
         AND p.collector_time >= ?
         AND ({filt})
+        AND {rf_sql('p')}
 
         ORDER BY p.collector_time
     """, [
@@ -408,9 +476,12 @@ def telemetry():
         SELECT
             n.node_num,
             n.node_id,
-            COALESCE(s.latitude,n.latitude) AS latitude,
-            COALESCE(s.longitude,n.longitude) AS longitude,
-            CASE WHEN s.latitude IS NOT NULL AND s.longitude IS NOT NULL THEN 'installed' ELSE 'advertised' END AS location_source,
+            CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+                AND NOT (s.latitude=0 AND s.longitude=0) THEN s.latitude ELSE n.latitude END AS latitude,
+            CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+                AND NOT (s.latitude=0 AND s.longitude=0) THEN s.longitude ELSE n.longitude END AS longitude,
+            CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+                AND NOT (s.latitude=0 AND s.longitude=0) THEN 'installed' ELSE 'advertised' END AS location_source,
             n.long_name,
             n.short_name,
             n.hw_model,
@@ -431,8 +502,9 @@ def telemetry():
 
         FROM nodes n
 
-        LEFT JOIN sites s
-            ON s.node_long_name=n.long_name
+        LEFT JOIN sites s ON s.site_id=(
+            SELECT site_id FROM sites WHERE node_long_name=n.long_name
+            ORDER BY updated_at DESC,site_id LIMIT 1)
 
         WHERE n.long_name=?
            OR n.node_id=?
@@ -440,77 +512,21 @@ def telemetry():
         LIMIT 1
     """, (node, node)).fetchone()
 
-    # Latest packet that actually contains device telemetry.
-    telem = conn.execute("""
-        SELECT
-            p.collector_time,
-            p.rx_time,
-            p.portnum,
-            p.battery_level,
-            p.voltage,
-            p.channel_utilization,
-            p.air_util_tx,
-            p.uptime_seconds
+    # Keep latest device telemetry and latest RF as separate observations.
+    selection, selection_params = node_packet_selection(conn, node,
+        "p.battery_level IS NOT NULL OR p.voltage IS NOT NULL OR "
+        "p.channel_utilization IS NOT NULL OR p.air_util_tx IS NOT NULL OR p.uptime_seconds IS NOT NULL",
+        latest=True)
+    telem = conn.execute(f"""SELECT p.collector_time,p.rx_time,p.portnum,
+        p.battery_level,p.voltage,p.channel_utilization,p.air_util_tx,p.uptime_seconds
+        FROM packets p WHERE {selection} ORDER BY p.row_id DESC LIMIT 1""",
+        selection_params).fetchone()
 
-        FROM packets p
-
-        LEFT JOIN nodes n
-            ON p.from_num=n.node_num
-
-        WHERE (
-            n.long_name=?
-            OR n.node_id=?
-            OR p.from_id=?
-        )
-
-        AND (
-            p.battery_level IS NOT NULL
-            OR p.voltage IS NOT NULL
-            OR p.channel_utilization IS NOT NULL
-            OR p.air_util_tx IS NOT NULL
-            OR p.uptime_seconds IS NOT NULL
-        )
-
-        ORDER BY p.row_id DESC
-        LIMIT 1
-    """, (node, node, node)).fetchone()
-
-    # Latest RF observation is deliberately separate from
-    # telemetry. The newest telemetry packet does not
-    # necessarily equal the newest received RF packet.
-    rf = conn.execute("""
-        SELECT
-            p.collector_time,
-            p.rx_snr,
-            p.rx_rssi,
-            p.hops_used,
-            p.hop_start,
-            p.hop_limit,
-            p.portnum
-
-        FROM packets p
-
-        LEFT JOIN nodes n
-            ON p.from_num=n.node_num
-
-        WHERE (
-            n.long_name=?
-            OR n.node_id=?
-            OR p.from_id=?
-        )
-
-        AND p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE @@RECEIVER_NUM@@ END
-        AND COALESCE(p.observation_type,'LIVE')='LIVE'
-        AND COALESCE(p.transport,'') NOT IN ('TRANSPORT_MQTT','TRANSPORT_INTERNAL')
-        AND CASE WHEN json_valid(p.raw_json) THEN COALESCE(json_extract(p.raw_json,'$.viaMqtt'),0) ELSE 0 END=0
-        AND (
-            p.rx_snr IS NOT NULL
-            OR p.rx_rssi IS NOT NULL
-        )
-
-        ORDER BY p.row_id DESC
-        LIMIT 1
-    """, (node, node, node)).fetchone()
+    selection, selection_params = node_packet_selection(conn, node, rf_sql('p'), latest=True)
+    rf = conn.execute(f"""SELECT p.collector_time,p.rx_snr,p.rx_rssi,p.hops_used,
+        p.hop_start,p.hop_limit,p.portnum
+        FROM packets p WHERE {selection} ORDER BY p.row_id DESC LIMIT 1""",
+        selection_params).fetchone()
 
     note = None
 
@@ -550,8 +566,10 @@ def telemetry():
     if identity:
         import json
         for key,port,variant in [('position','POSITION_APP','position'),('environment','TELEMETRY_APP','environmentMetrics')]:
-            rows = conn.execute("""SELECT collector_time, raw_json FROM packets
-                WHERE from_num=? AND portnum=? ORDER BY row_id DESC""",
+            index = node_packet_index(conn, 'from_num_portnum')
+            detail_filter = node_detail_predicate()
+            rows = conn.execute(f"""SELECT collector_time, raw_json FROM packets{index}
+                WHERE from_num=? AND portnum=? AND ({detail_filter}) ORDER BY row_id DESC""",
                 (identity['node_num'],port))
             for row in rows:
                 try:
@@ -1306,9 +1324,9 @@ def coverage_survey():
 def coverage():
     import math
     from datetime import datetime, timezone, timedelta
-    conn=db()
     area_id=request.args.get('area','home')
     if area_id not in AREAS:return jsonify(error='Unknown coverage area'),400
+    conn=db()
     area=AREAS[area_id]
     min_lat,max_lat,min_lon,max_lon=area['bounds']
     cell_miles=area['cell_miles']
@@ -1385,7 +1403,10 @@ def coverage():
         'survey_probe':is_probe
       })
 
-    rows=conn.execute("""
+    # Startup snapshots are discovery data, not reception evidence. Keep the
+    # older startup-window exclusion for records predating BUFFERED classification.
+    startup_clause,startup_params=startup_filter(startup_windows(conn))
+    rows=conn.execute(f"""
       SELECT
         p.collector_time,
         p.from_num,
@@ -1399,9 +1420,13 @@ def coverage():
       LEFT JOIN nodes n ON n.node_num=p.from_num
       WHERE p.latitude BETWEEN ? AND ?
         AND p.longitude BETWEEN ? AND ?
-        -- All nodes with recorded positions can contribute coverage evidence.
+        AND p.latitude BETWEEN -90 AND 90 AND p.longitude BETWEEN -180 AND 180
+        AND NOT (p.latitude=0 AND p.longitude=0)
+        AND {rf_sql('p')} AND ({startup_clause})
+        -- Both fixed and mobile nodes can supply eligible local RF receipts.
       ORDER BY p.row_id
-    """,(min_lat,max_lat,min_lon,max_lon)).fetchall()
+    """,[min_lat,max_lat,min_lon,max_lon]+startup_params).fetchall()
+    conn.close()
 
     # Fixed and mobile nodes both contribute their recorded observations.
     # Movement classification above describes survey probes only; it does not
@@ -1437,180 +1462,63 @@ def coverage():
 
 @app.route("/api/map")
 def map_nodes():
-
     conn = db()
-
-    rows = conn.execute("""
-        SELECT
-            n.node_num,
-            n.node_id,
-            n.long_name,
-            n.short_name,
-            n.hw_model,
-            n.role,
-
-            n.latitude AS advertised_latitude,
-            n.longitude AS advertised_longitude,
-            n.altitude AS advertised_altitude,
-
-            s.display_name AS site_name,
-
-            COALESCE(
-                s.latitude,
-                n.latitude
-            ) AS latitude,
-
-            COALESCE(
-                s.longitude,
-                n.longitude
-            ) AS longitude,
-
-            s.agl_ft,
-            s.msl_ft,
-            s.hardware AS site_hardware,
-            s.antenna,
-            s.antenna_gain_dbi,
-            s.ownership,
-            s.notes,
-
-            CASE
-                WHEN s.latitude IS NOT NULL
-                THEN 'installed'
-                ELSE 'advertised'
-            END AS location_source,
-
-            (
-                SELECT p.rx_snr
-                FROM packets p
-                WHERE p.from_num=n.node_num
-                  AND p.rx_snr IS NOT NULL
-                ORDER BY p.row_id DESC
-                LIMIT 1
-            ) AS last_snr,
-
-            (
-                SELECT p.rx_rssi
-                FROM packets p
-                WHERE p.from_num=n.node_num
-                  AND p.rx_rssi IS NOT NULL
-                ORDER BY p.row_id DESC
-                LIMIT 1
-            ) AS last_rssi,
-
-            (
-                SELECT p.hops_used
-                FROM packets p
-                WHERE p.from_num=n.node_num
-                ORDER BY p.row_id DESC
-                LIMIT 1
-            ) AS last_hops,
-
-            (
-                SELECT p.collector_time
-                FROM packets p
-                WHERE p.from_num=n.node_num
-                ORDER BY p.row_id DESC
-                LIMIT 1
-            ) AS last_observed
-
-        FROM nodes n
-
-        LEFT JOIN sites s
-            ON s.node_long_name=n.long_name
-
-        WHERE
-            COALESCE(
-                s.latitude,
-                n.latitude
-            ) BETWEEN -90 AND 90
-
-        AND
-            COALESCE(
-                s.longitude,
-                n.longitude
-            ) BETWEEN -180 AND 180
-
-        AND NOT (
-            COALESCE(
-                s.latitude,
-                n.latitude
-            ) = 0
-
-            AND
-
-            COALESCE(
-                s.longitude,
-                n.longitude
-            ) = 0
+    # Select one current site and one RF receipt per node. Every displayed
+    # signal/hop value belongs to that receipt; older samples are not combined.
+    rows = conn.execute(f"""
+        WITH locations AS (
+            SELECT n.*, s.site_id, s.display_name AS site_name,
+                s.latitude AS installed_latitude, s.longitude AS installed_longitude,
+                s.agl_ft,s.msl_ft,s.hardware AS site_hardware,s.antenna,
+                s.antenna_gain_dbi,s.ownership,s.notes,
+                CASE WHEN s.latitude BETWEEN -90 AND 90
+                    AND s.longitude BETWEEN -180 AND 180
+                    AND NOT (s.latitude=0 AND s.longitude=0) THEN 1 ELSE 0 END installed
+            FROM nodes n
+            LEFT JOIN sites s ON s.site_id=(
+                SELECT site_id FROM sites WHERE node_long_name=n.long_name
+                ORDER BY updated_at DESC,site_id LIMIT 1)
+        ), positioned AS (
+            SELECT *, CASE WHEN installed=1 THEN installed_latitude ELSE latitude END map_latitude,
+                CASE WHEN installed=1 THEN installed_longitude ELSE longitude END map_longitude
+            FROM locations
         )
-
-        ORDER BY
-            COALESCE(
-                s.display_name,
-                n.long_name,
-                n.node_id
-            )
+        SELECT n.node_num,n.node_id,n.long_name,n.short_name,n.hw_model,n.role,
+            n.latitude AS advertised_latitude,n.longitude AS advertised_longitude,
+            n.altitude AS advertised_altitude,n.site_name,
+            n.map_latitude AS latitude,n.map_longitude AS longitude,
+            n.agl_ft,n.msl_ft,n.site_hardware,n.antenna,n.antenna_gain_dbi,n.ownership,n.notes,
+            CASE WHEN n.installed=1 THEN 'installed' ELSE 'advertised' END location_source,
+            r.rx_snr AS last_snr,r.rx_rssi AS last_rssi,r.hops_used AS last_hops,
+            r.collector_time AS last_observed
+        FROM positioned n
+        LEFT JOIN packets r ON r.row_id=(
+            SELECT p.row_id FROM packets p
+            WHERE p.from_num=n.node_num AND {rf_sql('p')}
+            ORDER BY p.row_id DESC LIMIT 1)
+        WHERE n.map_latitude BETWEEN -90 AND 90 AND n.map_longitude BETWEEN -180 AND 180
+            AND NOT (n.map_latitude=0 AND n.map_longitude=0)
+        ORDER BY COALESCE(n.site_name,n.long_name,n.node_id)
     """).fetchall()
+    result = [dict(r, map_key=f"node:{r['node_num']}") for r in rows]
 
-    result = [
-        dict(r) for r in rows
-    ]
-
-    represented = {
-        r["site_name"]
-        for r in rows
-        if r["site_name"]
-    }
-
-    sites = conn.execute("""
-        SELECT *
-        FROM sites
-        ORDER BY display_name
-    """).fetchall()
-
+    # A configured site without a known node is useful. Old associations for a
+    # known node are not additional node markers, and invalid positions stay off-map.
+    sites = conn.execute("""SELECT s.* FROM sites s
+        WHERE NOT EXISTS (SELECT 1 FROM nodes n WHERE n.long_name=s.node_long_name)
+            AND s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+            AND NOT (s.latitude=0 AND s.longitude=0)
+        ORDER BY s.display_name""").fetchall()
     for s in sites:
-
-        if s["display_name"] in represented:
-            continue
-
-        result.append({
-            "node_num": None,
-            "node_id": None,
-            "long_name": s["node_long_name"],
-            "short_name": None,
-            "hw_model": None,
-            "role": None,
-
-            "advertised_latitude": None,
-            "advertised_longitude": None,
-            "advertised_altitude": None,
-
-            "site_name": s["display_name"],
-
-            "latitude": s["latitude"],
-            "longitude": s["longitude"],
-
-            "agl_ft": s["agl_ft"],
-            "msl_ft": s["msl_ft"],
-
-            "site_hardware": s["hardware"],
-            "antenna": s["antenna"],
-            "antenna_gain_dbi":
-                s["antenna_gain_dbi"],
-
-            "ownership": s["ownership"],
-            "notes": s["notes"],
-
-            "location_source": "installed",
-
-            "last_snr": None,
-            "last_rssi": None,
-            "last_hops": None,
-            "last_observed": None
-        })
-
+        result.append(dict(
+            map_key=f"site:{s['site_id']}",
+            node_num=None,node_id=None,long_name=s['node_long_name'],short_name=None,hw_model=None,role=None,
+            advertised_latitude=None,advertised_longitude=None,advertised_altitude=None,
+            site_name=s['display_name'],latitude=s['latitude'],longitude=s['longitude'],
+            agl_ft=s['agl_ft'],msl_ft=s['msl_ft'],site_hardware=s['hardware'],antenna=s['antenna'],
+            antenna_gain_dbi=s['antenna_gain_dbi'],ownership=s['ownership'],notes=s['notes'],
+            location_source='installed',last_snr=None,last_rssi=None,last_hops=None,last_observed=None))
     conn.close()
-
     return jsonify(result)
 
 
@@ -1729,30 +1637,43 @@ def noc():
     conn = db(); start = nowutc() - timedelta(hours=hours)
     windows=startup_windows(conn); filt,fp=startup_filter(windows)
     params=[start.isoformat()]+fp
-    base=f"""FROM packets p LEFT JOIN nodes n ON p.from_num=n.node_num
-             WHERE p.collector_time >= ? AND p.observation_type='LIVE' AND p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE @@RECEIVER_NUM@@ END AND ({filt})"""
     rows=conn.execute(f"""SELECT p.from_num,COALESCE(NULLIF(TRIM(n.long_name),''),NULLIF(p.from_id,''),CASE WHEN p.from_num IS NOT NULL THEN printf('!%08x',p.from_num) ELSE 'Unknown node' END) node,
         COUNT(*) packets,AVG(p.rx_snr) avg_snr,MIN(p.rx_snr) worst_snr,MAX(p.rx_snr) best_snr,
-        MAX(p.hops_used) max_hops,AVG(p.hops_used) avg_hops,
+        MAX(CASE WHEN p.hops_used BETWEEN 0 AND 7 THEN p.hops_used END) max_hops,
+        AVG(CASE WHEN p.hops_used BETWEEN 0 AND 7 THEN p.hops_used END) avg_hops,
+        SUM(CASE WHEN p.hops_used BETWEEN 0 AND 7 THEN 1 ELSE 0 END) known_hop_packets,
         SUM(CASE WHEN p.hops_used=0 THEN 1 ELSE 0 END) direct_packets,
         MAX(p.collector_time) last_seen FROM packets p LEFT JOIN nodes n ON p.from_num=n.node_num
-        WHERE p.collector_time >= ? AND p.observation_type='LIVE' AND p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE @@RECEIVER_NUM@@ END AND ({filt}) GROUP BY p.from_num""",params).fetchall()
+        WHERE p.collector_time >= ? AND {rf_sql('p')} AND ({filt}) GROUP BY p.from_num""",params).fetchall()
     rr=[dict(x) for x in rows]
     for x in rr:
         x['rf_quality']=rf_quality_label(x['avg_snr'])
-        x['direct_pct']=round((x['direct_packets'] or 0)/(x['packets'] or 1)*100,1)
+        x['direct_pct']=round((x['direct_packets'] or 0)/x['known_hop_packets']*100,1) if x['known_hop_packets'] else None
     def pick(key,rev=True,nonnull=True):
         q=[x for x in rr if (x.get(key) is not None or not nonnull)]
         return (sorted(q,key=lambda x:x.get(key) if x.get(key) is not None else -1e99,reverse=rev)[0] if q else None)
     recent=[dict(x) for x in conn.execute(f"""SELECT p.collector_time,COALESCE(NULLIF(TRIM(n.long_name),''),NULLIF(p.from_id,''),CASE WHEN p.from_num IS NOT NULL THEN printf('!%08x',p.from_num) ELSE 'Unknown node' END) node,
         p.portnum,p.rx_snr,p.rx_rssi,p.hops_used,p.battery_level,p.voltage,
         p.from_num,n.short_name,n.hw_model,n.role,
-        COALESCE(s.latitude,n.latitude,p.latitude) distance_latitude, COALESCE(s.longitude,n.longitude,p.longitude) distance_longitude,
+        CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+            AND NOT (s.latitude=0 AND s.longitude=0) THEN s.latitude
+            WHEN n.latitude BETWEEN -90 AND 90 AND n.longitude BETWEEN -180 AND 180
+            AND NOT (n.latitude=0 AND n.longitude=0) THEN n.latitude ELSE p.latitude END distance_latitude,
+        CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+            AND NOT (s.latitude=0 AND s.longitude=0) THEN s.longitude
+            WHEN n.latitude BETWEEN -90 AND 90 AND n.longitude BETWEEN -180 AND 180
+            AND NOT (n.latitude=0 AND n.longitude=0) THEN n.longitude ELSE p.longitude END distance_longitude,
         COALESCE(NULLIF(p.from_id,''),printf('!%08x',p.from_num)) node_id
-        FROM packets p LEFT JOIN nodes n ON p.from_num=n.node_num LEFT JOIN sites s ON s.node_long_name=n.long_name
-        WHERE p.collector_time >= ? AND p.from_num IS NOT NULL AND p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE @@RECEIVER_NUM@@ END AND COALESCE(p.observation_type,'LIVE')='LIVE' AND ({filt}) ORDER BY p.row_id DESC LIMIT 200""",params).fetchall()]
+        FROM packets p LEFT JOIN nodes n ON p.from_num=n.node_num LEFT JOIN sites s ON s.site_id=(SELECT site_id FROM sites WHERE node_long_name=n.long_name ORDER BY updated_at DESC,site_id LIMIT 1)
+        WHERE p.collector_time >= ? AND {rf_sql('p')} AND ({filt}) ORDER BY p.row_id DESC LIMIT 200""",params).fetchall()]
     window_activity = {r['from_num']:r for r in rr}
-    origin=conn.execute("SELECT COALESCE(s.latitude,n.latitude),COALESCE(s.longitude,n.longitude) FROM nodes n LEFT JOIN sites s ON s.node_long_name=n.long_name WHERE n.node_id=? LIMIT 1", ('@@RECEIVER_ID@@',)).fetchone()
+    origin=conn.execute("""SELECT
+        CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+            AND NOT (s.latitude=0 AND s.longitude=0) THEN s.latitude ELSE n.latitude END,
+        CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+            AND NOT (s.latitude=0 AND s.longitude=0) THEN s.longitude ELSE n.longitude END
+        FROM nodes n LEFT JOIN sites s ON s.site_id=(SELECT site_id FROM sites WHERE node_long_name=n.long_name ORDER BY updated_at DESC,site_id LIMIT 1)
+        WHERE n.node_id=? LIMIT 1""", ('@@RECEIVER_ID@@',)).fetchone()
     for packet in recent:
         lat=packet.pop('distance_latitude');lon=packet.pop('distance_longitude')
         def located(a,b):return isinstance(a,(int,float)) and isinstance(b,(int,float)) and -90<=a<=90 and -180<=b<=180 and (a,b)!=(0,0)
@@ -1760,26 +1681,50 @@ def noc():
         activity = window_activity.get(packet['from_num'], {})
         packet['window_packets'] = activity.get('packets', 0)
         packet['window_direct_pct'] = activity.get('direct_pct')
+    # Discover only senders heard in this window, then look backward by sender.
+    # Preserve first-ever eligible RF semantics (including legacy startup rows).
+    import re
+    time_index = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='packets' AND name='idx_packets_collector_time'").fetchone()
+    time_hint = ''
+    if time_index and time_index[0] and not re.search(r'\bWHERE\b', time_index[0], re.I):
+        columns = [r[0] for r in conn.execute("SELECT name FROM pragma_index_info('idx_packets_collector_time') ORDER BY seqno").fetchall()]
+        if columns == ['collector_time']:
+            time_hint = ' INDEXED BY idx_packets_collector_time'
     first=conn.execute(f"""SELECT COALESCE(NULLIF(TRIM(n.long_name),''),NULLIF(p.from_id,''),CASE WHEN p.from_num IS NOT NULL THEN printf('!%08x',p.from_num) ELSE 'Unknown node' END) node,MIN(p.collector_time) first_seen
-        FROM packets p LEFT JOIN nodes n ON p.from_num=n.node_num WHERE p.from_num IS NOT NULL AND p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE @@RECEIVER_NUM@@ END AND p.observation_type='LIVE'
-        GROUP BY p.from_num HAVING MIN(p.collector_time) >= ? ORDER BY first_seen DESC LIMIT 1""",[start.isoformat()]).fetchone()
+        FROM packets p{time_hint} LEFT JOIN nodes n ON p.from_num=n.node_num
+        WHERE p.collector_time >= ? AND {rf_sql('p')}
+        GROUP BY p.from_num
+        HAVING NOT EXISTS (
+            SELECT 1 FROM packets earlier
+            WHERE earlier.from_num=p.from_num AND earlier.collector_time < ?
+              AND {rf_sql('earlier')})
+        ORDER BY first_seen DESC,p.from_num LIMIT 1""",[start.isoformat(),start.isoformat()]).fetchone()
     # Build cards and progression from the same evidence. Do not attach a
     # mobile node's CURRENT advertised coordinates to a historical packet.
     # Old history tables remain untouched for audit/rollback.
     import math
     evidence = conn.execute(f"""
+        WITH installed AS (
+            SELECT node_long_name,latitude,longitude,
+                   ROW_NUMBER() OVER (PARTITION BY node_long_name ORDER BY updated_at DESC,site_id) AS rank
+            FROM sites
+        )
         SELECT p.row_id,p.packet_id,p.collector_time,p.rx_time,
                COALESCE(NULLIF(TRIM(n.long_name),''),NULLIF(p.from_id,''),
                         printf('!%08x',p.from_num)) AS node,
                COALESCE(NULLIF(p.from_id,''),printf('!%08x',p.from_num)) AS node_id,
                p.latitude,p.longitude,p.rx_snr,p.rx_rssi,p.hops_used,
                s.latitude AS site_latitude,s.longitude AS site_longitude
-        FROM packets p LEFT JOIN nodes n ON n.node_num=p.from_num
-        LEFT JOIN sites s ON s.node_long_name=n.long_name
+        FROM packets p NOT INDEXED LEFT JOIN nodes n ON n.node_num=p.from_num
+        LEFT JOIN installed s ON s.node_long_name=n.long_name AND s.rank=1
         WHERE p.observation_type='LIVE' AND p.packet_id IS NOT NULL
-          AND p.from_num IS NOT NULL AND p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE @@RECEIVER_NUM@@ END
-          AND p.hops_used >= 0 AND p.rx_snr IS NOT NULL AND ({filt})
-        ORDER BY p.collector_time,p.row_id
+          AND p.hops_used >= 0 AND p.rx_snr IS NOT NULL
+          AND ((p.latitude BETWEEN -90 AND 90 AND p.longitude BETWEEN -180 AND 180
+                AND NOT (p.latitude=0 AND p.longitude=0))
+            OR (s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+                AND NOT (s.latitude=0 AND s.longitude=0)))
+          AND {rf_sql('p')} AND ({filt})
+        ORDER BY p.row_id
     """, fp).fetchall()
     candidates = []
     for row in evidence:
@@ -1820,10 +1765,11 @@ def noc():
             candidates.append(q)
             break
 
+    ordered_candidates = sorted(candidates,key=lambda q:(q['collector_time'],q['row_id']))
     def progression(direct=False):
         records = []
         best = -1.0
-        for q in sorted(candidates,key=lambda q:(q['collector_time'],q['row_id'])):
+        for q in ordered_candidates:
             if direct and q['hops_used'] != 0:
                 continue
             if q['distance_miles'] > best + 1e-9:
@@ -2085,7 +2031,10 @@ def rf_environment():
 # RF HEALTH HOURLY
 # ============================================================
 
+from lna_cache import shared_lna_snapshot
+
 @app.route("/api/rf-health-hourly")
+@shared_lna_snapshot(DB)
 def rf_health_hourly():
     import json
     import statistics
@@ -2126,7 +2075,7 @@ def rf_health_hourly():
                 if any((r[k] or '').strip().lower().startswith('@@NODE_PREFIX_LOWER@@') for k in ('long_name', 'short_name'))}
     device_modes = sorted(set(node_modes.values()))
 
-    rows = conn.execute("""
+    rows = conn.execute(f"""
         SELECT
             collector_time,
             from_id,
@@ -2136,11 +2085,12 @@ def rf_health_hourly():
             rx_rssi,
             hops_used,
             raw_json
-        FROM packets
+        FROM packets p
         WHERE observation_type='LIVE'
           AND collector_time >= ?
+          AND (from_num=@@RECEIVER_NUM@@ OR {rf_sql('p')})
         ORDER BY collector_time
-    """, (start.isoformat(),)).fetchall()
+    """, (start.isoformat(),))
 
     pki_request_ids = set()
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='pki_jobs'").fetchone():
@@ -2150,7 +2100,6 @@ def rf_health_hourly():
         datetime.fromisoformat(r[0]).replace(minute=0, second=0, microsecond=0)
         for r in conn.execute("SELECT event_time FROM collector_events WHERE event_type IN ('START','CONNECTED','STOP')")
     }
-    conn.close()
 
     def parse_time(value):
         try:
@@ -2181,8 +2130,7 @@ def rf_health_hourly():
         )
 
     from lna_experiment import gap_hours
-    own_times = [parse_time(r["collector_time"]) for r in rows if r["from_id"] == RECEIVER_ID]
-    missing_hours = gap_hours([t for t in own_times if t], start, now)
+    own_times = []
     buckets = {}
 
     def bucket_for(t):
@@ -2221,18 +2169,21 @@ def rf_health_hourly():
         # Receiver self traffic is emitted regularly and gives us
         # a practical indication that the collector was actually
         # connected during this minute.
-        if r["from_id"] == RECEIVER_ID:
+        if r["from_num"] == @@RECEIVER_NUM@@:
+            own_times.append(t)
             b["observed_minutes"].add(
                 t.replace(second=0,microsecond=0)
             )
 
         # Poll responses remain stored but must not inflate ordinary mesh reception.
-        try:
-            diagnostic_reply = json.loads(r["raw_json"] or '{}').get('decoded', {}).get('requestId') in pki_request_ids
-        except (ValueError, TypeError):
-            diagnostic_reply = False
+        diagnostic_reply = False
+        if pki_request_ids and r["from_num"] != @@RECEIVER_NUM@@:
+            try:
+                diagnostic_reply = json.loads(r["raw_json"] or '{}').get('decoded', {}).get('requestId') in pki_request_ids
+            except (ValueError, TypeError):
+                pass
         # Mesh reception metrics exclude Receiver self telemetry and known PKI poll replies.
-        if (r["from_id"] != RECEIVER_ID and not diagnostic_reply
+        if (r["from_num"] != @@RECEIVER_NUM@@ and not diagnostic_reply
                 and (device_mode == 'ALL' or node_modes.get(r['from_num'], 'UNKNOWN') == device_mode)
                 and (node_group == 'all' or (r['from_num'] in local_nodes) == (node_group == 'only_local'))):
 
@@ -2265,7 +2216,7 @@ def rf_health_hourly():
 
         # Receiver LocalStats
         if (
-            r["from_id"] == RECEIVER_ID
+            r["from_num"] == @@RECEIVER_NUM@@
             and
             r["portnum"] == "TELEMETRY_APP"
             and
@@ -2316,6 +2267,9 @@ def rf_health_hourly():
 
             except Exception:
                 pass
+
+    conn.close()
+    missing_hours = gap_hours(own_times, start, now)
 
     # Cumulative LocalStats deltas across
     # chronological samples.
@@ -2771,6 +2725,8 @@ register_messages(app, DB)
 
 from node_control_web import register_node_control
 register_node_control(app)
+from solar_control_web import register_solar_control
+register_solar_control(app)
 from survey_phone import register_survey_phone
 register_survey_phone(app)
 

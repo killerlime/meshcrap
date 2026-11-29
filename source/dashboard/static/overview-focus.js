@@ -19,18 +19,24 @@
     const go = id => byId('dashboard-tab-' + id)?.click();
 
     const pages = [
-      ['overview','Overview'], ['nodemap','Node map'], ['map','Map & coverage'], ['survey','Survey'], ['nodes','Nodes'], ['relays','Relays'], ['graphs','Graphs'],
+      ['overview','Overview'], ['nodemap','Node map'], ['map','Map & coverage'], ['survey','Survey'], ['nodes','Nodes'], ['relays','Relays'], ['graphs','Graphs'], ['comparison','Receiver comparison'],
       ['messages','Messages'], ['insights','Insights'], ['control','Node control'],
       ['filter','LNA test'], ['heardby','Heard by'], ['role','HQ role comparison'], ['whatif','What-if'],
-      ['tropo','Tropo'], ['ask','Ask questions'], ['ingestors','MSP ingestors'],
+      ['ask','Ask questions'], ['ingestors','MSP ingestors'],
       ['system','System & events'], ['utilities','Utilities']
     ];
     const read = key => {try{return localStorage.getItem(key);}catch{return null;}};
     const save = (key,value) => {try{localStorage.setItem(key,value);}catch{}};
+    // Retired pages must not persist in saved menu order or page selection.
+    const retiredPages=new Set(['tropo','route-survey']);
+    for(const [storageName,key] of [['localStorage','rf-current-page'],['sessionStorage','console-active-tab'],['sessionStorage','mesh-dashboard-tab']]){
+      try{const storage=window[storageName];if(retiredPages.has(storage.getItem(key)))storage.setItem(key,'overview');}catch{}
+    }
+    try{const order=JSON.parse(read('rf-menu-order'));if(Array.isArray(order))save('rf-menu-order',JSON.stringify(order.filter(id=>!retiredPages.has(id))));}catch{}
     const storedPage=read('rf-current-page');
     let intendedPage=new URLSearchParams(location.hash.slice(1)).get('view') || storedPage || 'overview';
     if(intendedPage==='debug')intendedPage='utilities';
-    let activePage=null, restoring=true;
+    let activePage=null, restoring=true, navigationMode=null;
     const sidebar=el('aside',null,'rf-sidebar');sidebar.id='rfSidebar';sidebar.setAttribute('aria-label','Dashboard navigation');
     const sideHead=el('div',null,'rf-sidebar-heading');sideHead.append(el('strong','Meshcrap'));
     const closeSide=el('button','×','rf-close-sidebar');closeSide.type='button';closeSide.setAttribute('aria-label','Close navigation');sideHead.append(closeSide);
@@ -40,6 +46,11 @@
     document.querySelector('header')?.prepend(opener);
     const shade=el('div',null,'rf-sidebar-shade');shade.hidden=true;document.body.append(shade);
     const pageButtons=new Map(),pageRows=new Map();
+    const menuSearch=el('input',null,'rf-menu-search');menuSearch.type='search';menuSearch.placeholder='Find a page or tool';menuSearch.setAttribute('aria-label','Find a page or tool');sideNav.before(menuSearch);
+    const emptySearch=el('p','No matching pages.','rf-menu-empty');emptySearch.hidden=true;sideNav.after(emptySearch);
+    function filterMenu(){const query=menuSearch.value.trim().toLowerCase();let shown=0;pageRows.forEach(row=>{row.hidden=!row.querySelector('.rf-nav-page').textContent.toLowerCase().includes(query);if(!row.hidden)shown++;});emptySearch.hidden=shown>0;}
+    menuSearch.addEventListener('input',filterMenu);
+    menuSearch.addEventListener('keydown',e=>{if(e.key==='Escape'&&menuSearch.value){e.preventDefault();e.stopPropagation();menuSearch.value='';filterMenu();}else if(e.key==='Enter'){const first=[...sideNav.children].find(row=>!row.hidden),button=first?.querySelector('.rf-nav-page');button?.focus();button?.click();}});
     const arrange=el('button','Arrange menu','rf-arrange-menu');arrange.type='button';arrange.setAttribute('aria-pressed','false');sidebar.append(arrange);
     const reset=el('button','Reset order','rf-reset-menu');reset.type='button';reset.hidden=true;sidebar.append(reset);
     const reorderStatus=el('span','','rf-reorder-status');reorderStatus.setAttribute('role','status');reorderStatus.setAttribute('aria-live','polite');sidebar.append(reorderStatus);
@@ -66,7 +77,7 @@
       updateMoveButtons();
     }
     arrange.addEventListener('click',()=>{
-      finishDrag();arranging=!arranging;sidebar.classList.toggle('rf-arranging',arranging);
+      finishDrag();arranging=!arranging;menuSearch.value='';filterMenu();menuSearch.disabled=arranging;sidebar.classList.toggle('rf-arranging',arranging);
       document.documentElement.classList.toggle('rf-arranging',arranging);
       arrange.textContent=arranging?'Done arranging':'Arrange menu';arrange.setAttribute('aria-pressed',String(arranging));reset.hidden=!arranging;
       reorderStatus.textContent=arranging?'Drag the handles or use the arrow buttons to reorder. Changes are saved in this browser.':'';
@@ -113,22 +124,32 @@
       try{sessionStorage.setItem('console-active-tab',id);sessionStorage.setItem('mesh-dashboard-tab',id);}catch{}
       const hash='#view='+encodeURIComponent(id);
       if(location.hash!==hash&&historyMode!=='none')history[historyMode==='replace'?'replaceState':'pushState'](null,'',hash);
-      if(changed)requestAnimationFrame(()=>{window.dispatchEvent(new Event('resize'));if(id==='overview')loadBriefing();});
+      if(changed)requestAnimationFrame(()=>{window.dispatchEvent(new Event('resize'));if(id==='overview')loadBriefing(false,true);});
     }
     function visit(id,historyMode='push'){
+      if(retiredPages.has(id)){id='overview';historyMode='replace';}
       if(id==='debug')id='utilities';
       const tab=byId('dashboard-tab-'+id);if(!tab)return false;
-      tab.click();normalize(id,historyMode);return true;
+      navigationMode=historyMode;try{tab.click();normalize(id,historyMode);}finally{navigationMode=null;}return true;
     }
     function buildLinks(){
       const known=new Set(pages.map(p=>p[0]));
-      const extras=[...nav.querySelectorAll('[role=tab]')].map(t=>[t.id.replace('dashboard-tab-',''),t.textContent.trim()]).filter(p=>!known.has(p[0]));
-      for(const [id,label] of [...pages,...extras]){
-        if(!byId('dashboard-tab-'+id)||pageButtons.has(id))continue;
+      const destinations=new Map([...nav.querySelectorAll('a[data-dashboard-page]')].map(link=>[link.dataset.dashboardPage,link]));
+      const extras=[...nav.querySelectorAll('[role=tab]')].map(t=>[t.id.replace('dashboard-tab-',''),t.textContent.trim()]);
+      destinations.forEach((link,id)=>{if(!byId('dashboard-tab-'+id))extras.push([id,link.textContent.trim()]);});
+      const extraPages=extras.filter(p=>!known.has(p[0]));
+      for(const [id,label] of [...pages,...extraPages]){
+        const tab=byId('dashboard-tab-'+id),destination=tab?null:destinations.get(id);
+        const existing=pageButtons.get(id);
+        if((!tab&&!destination)||(existing&&!(tab&&existing.tagName==='A')))continue;
+        // An asynchronously registered dashboard tab takes precedence over its standalone link.
+        pageRows.get(id)?.remove();
         const row=el('div',null,'rf-nav-row');row.dataset.page=id;
-        const button=el('button',label,'rf-nav-page');button.type='button';button.dataset.page=id;
+        const button=el(destination?'a':'button',destination?destination.textContent.trim():label,'rf-nav-page');
+        if(destination)button.href=destination.getAttribute('href');else button.type='button';
+        button.dataset.page=id;
         button.addEventListener('click',()=>{
-          visit(id);
+          if(!destination)visit(id);
           if(matchMedia('(max-width:700px)').matches){setSidebar(false);opener.focus();}
         });
         const handle=el('button','⠿','rf-move-handle');handle.type='button';handle.setAttribute('aria-label','Drag to move '+label);handle.title='Drag to move; arrow keys also work';
@@ -142,27 +163,28 @@
         const down=el('button','↓','rf-move-arrow');down.type='button';down.dataset.move='down';down.setAttribute('aria-label','Move '+label+' down');down.addEventListener('click',()=>moveRow(row,1));
         row.append(button,handle,up,down);pageRows.set(id,row);pageButtons.set(id,button);
       }
-      const defaultIds=[...pages,...extras].map(([id])=>id);
+      const defaultIds=[...pages,...extraPages].map(([id])=>id);
       const ids=[...new Set([...savedOrder().filter(id=>defaultIds.includes(id)),...defaultIds])];
       const ordered=ids.map(id=>pageRows.get(id)).filter(Boolean);
       if(ordered.some((row,i)=>sideNav.children[i]!==row))sideNav.append(...ordered);
-      updateMoveButtons();
+      updateMoveButtons();filterMenu();
       pageButtons.forEach((b,id)=>{if(id===activePage)b.setAttribute('aria-current','page');});
     }
     buildLinks();nav.hidden=true;nav.setAttribute('aria-hidden','true');
     // Let each legacy handler initialize its screen, then reconcile selection.
     nav.addEventListener('click',e=>{
       const tab=e.target.closest('[role=tab]');if(!tab)return;
-      const id=tab.id.replace('dashboard-tab-','');
-      queueMicrotask(()=>{if(!restoring||id===intendedPage)normalize(id,restoring?'replace':'push');});
+      const id=tab.id.replace('dashboard-tab-',''), mode=navigationMode;
+      queueMicrotask(()=>{if(!restoring||id===intendedPage)normalize(id,mode||(restoring?'replace':'push'));});
     });
-    let restoreQueued=false;
+    let restoreQueued=false, navigationReady=document.readyState==='complete';
     function restore(){
       if(!restoring||restoreQueued)return;restoreQueued=true;
-      requestAnimationFrame(()=>{restoreQueued=false;if(visit(intendedPage,'replace'))restoring=false;});
+      requestAnimationFrame(()=>{restoreQueued=false;if(visit(intendedPage,'replace'))restoring=false;else if(navigationReady){visit('overview','replace');restoring=false;}});
     }
     new MutationObserver(()=>{buildLinks();restore();}).observe(nav,{childList:true});
     setTimeout(restore,0);
+    window.addEventListener('load',()=>{navigationReady=true;restore();},{once:true});
     window.addEventListener('hashchange',()=>{
       const id=new URLSearchParams(location.hash.slice(1)).get('view');if(id&&id!==activePage)visit(id,'none');
     });
@@ -177,7 +199,7 @@
       if(e.key==='Escape'&&drag){e.preventDefault();finishDrag(true);return;}
       if(e.key==='Escape'&&sidebarOpen&&sidebar.contains(document.activeElement)){setSidebar(false);opener.focus();return;}
       if(!sideNav.contains(e.target)||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
-      const buttons=[...sideNav.querySelectorAll('.rf-nav-page')];const i=buttons.indexOf(document.activeElement);if(i<0)return;
+      const buttons=[...sideNav.querySelectorAll('.rf-nav-page')].filter(b=>!b.closest('.rf-nav-row').hidden);const i=buttons.indexOf(document.activeElement);if(i<0)return;
       e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[next].focus();
     });
     setSidebar(sidebarOpen,false);
@@ -198,7 +220,7 @@
     const metricGrid = el('div', null, 'rf-metrics');
     const metrics = [
       ['Packets heard', 'insights'], ['Originating nodes', 'nodes'],
-      ['Known direct packets', 'insights'], ['Observed minutes', 'insights']
+      ['Known direct packets', 'insights'], ['Collection coverage', 'insights']
     ].map(([name,target]) => {
       const button = el('button', null, 'rf-metric'); button.type = 'button';
       const label = el('span', name, 'rf-metric-label'), value = el('strong', '—'), note = el('small', 'Loading…');
@@ -305,7 +327,7 @@
             td.textContent=text;
             if(['battery','voltage'].includes(key))td.title=row.powerTime?'Reported '+new Date(row.powerTime).toLocaleString():'No power report in the recent packet sample';
             if(['snr','rssi'].includes(key))td.title='Latest received packet: final radio hop, including relayed packets';
-            if(key==='direct')td.title='Direct updates divided by all updates in the selected window, including unknown hops';
+            if(key==='direct')td.title='Direct RF packets divided by RF packets with known hop counts in the selected window';
           }
           tr.append(td);
         }
@@ -331,24 +353,22 @@
     window.addEventListener('dashboard:time-window',()=>{recentData=null;rows=[];renderRecentTable();});
     renderRecentTable();
 
-    let busy = false, pending = false, lastHours = null, loadedAt = 0;
-    async function loadBriefing(force = false) {
-      if (overview.hidden || document.hidden) return;
+    let busy = false, pending = false, pendingImmediate = false, briefingRequest = null, lastHours = null, loadedAt = 0;
+    async function loadBriefing(force = false, immediate = false) {
+      if (overview.hidden || document.hidden) return false;
       const h = selectedHours();
-      if (busy) { if (h !== lastHours) pending = true; return; }
-      if (!force && h === lastHours && Date.now()-loadedAt < 120000) return;
-      busy=true; pending=false;
+      if (busy) { if (force || h !== lastHours) pending = true; if (immediate) {pendingImmediate=true;if(briefingRequest)briefingRequest.immediate=true;} return false; }
+      if (!force && h === lastHours && Date.now()-loadedAt < 120000) return false;
+      busy=true; pending=false; pendingImmediate=false;
+      const request=briefingRequest={immediate};
       if (h !== lastHours) {
         metrics.forEach(m => {m.value.textContent='—';m.note.textContent='Loading…';m.button.removeAttribute('aria-label');});
         trendTitle.textContent='Reading recent reception…';trendText.textContent='';
       }
       briefing.setAttribute('aria-busy','true'); stamp.textContent='Refreshing reception summary…';
       try {
-        const r=await fetch(`/api/insights?hours=${h}`, {cache:'no-store',signal:AbortSignal.timeout(25000)});
-        if (!r.ok) throw new Error('Briefing unavailable');
-        const d=await r.json();
-        await RFRefresh.ready();
-        if (h !== selectedHours()) {pending=true;return;}
+        const d=await DashboardReads.json(`/api/insights?hours=${h}`);
+        if (!await RFRefresh.ready({immediate:()=>request.immediate,visible:()=>!overview.hidden&&!document.hidden&&h===selectedHours()})) {pending=h!==selectedHours();return false;}
         const a=d.current,b=d.previous;
         metrics[0].value.textContent=count(a.packets); metrics[0].note.textContent=`${count(b.packets)} in previous ${windowLabel(h)}`;
         metrics[1].value.textContent=count(a.nodes); metrics[1].note.textContent=`${count(b.nodes)} in previous ${windowLabel(h)}`;
@@ -371,15 +391,17 @@
         }
         lastHours=h;loadedAt=Date.now();
         stamp.textContent=`Last ${windowLabel(h)} · updated ${new Date(loadedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} · Remote packets only · excludes self and diagnostics`;
+        return true;
       } catch(error) {
         stamp.textContent=lastHours===h?'Refresh failed · showing previous readings. Retrying…':'Summary unavailable. Retrying… Node details are below.';
         if (lastHours!==h) {metrics.forEach(m=>m.note.textContent='Unavailable');trendTitle.textContent='Waiting for reception summary';}
+        return {ok:false};
       } finally {
-        busy=false;briefing.setAttribute('aria-busy','false');
-        if(pending)loadBriefing(true);
+        busy=false;briefingRequest=null;briefing.setAttribute('aria-busy','false');
+        if(pending)loadBriefing(true,pendingImmediate);
       }
     }
-    window.addEventListener('dashboard:time-window', () => {save('rf-time-window',String(selectedHours()));loadBriefing(true);});
+    window.addEventListener('dashboard:time-window', () => {save('rf-time-window',String(selectedHours()));loadBriefing(true,true);});
     
     
     RFRefresh.every('overview',()=>loadBriefing(true),120000);

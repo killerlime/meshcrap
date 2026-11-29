@@ -59,6 +59,7 @@
       ['rfHealthEnvironmentChart', [['rx_bad_share_pct','RX bad share %'],['channel_utilization','Channel utilization %'],['air_util_tx','Air utilization TX %']]]
     ];
     for (const [id, fields] of groups) {
+      if (!document.getElementById(id)) continue;
       charts.push(new Chart(document.getElementById(id), {
         type:'line',plugins:[traceTheme],
         data:{labels:points.map(r => label(r.hour)), datasets:fields.map(([key,title],index) => ({...traceStyle(index),label:title, data:points.map(r => reliable(r) ? r[key] : null), spanGaps:false}))},
@@ -73,17 +74,17 @@
   let loading=false, pending=false;
   window.addEventListener('dashboard:time-window',()=>{pending=true;load();});
   async function load() {
-    if(loading||document.hidden||(typeof dashboardPanelVisible==='function'&&!dashboardPanelVisible('filter')))return;
+    if(loading||document.hidden||(typeof dashboardPanelVisible==='function'&&!dashboardPanelVisible('filter')))return false;
     loading=true;pending=false;
     const hours=window.getDashboardHours?.()||24;
     try {
-      const r = await fetch(`/api/rf-health-hourly?hours=${hours}`,{cache:'no-store',signal:AbortSignal.timeout(15000)});
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const data=await r.json();await RFRefresh.ready();
-      if(hours===(window.getDashboardHours?.()||24))render(data);
+      const data=await DashboardReads.json(`/api/rf-health-hourly?hours=${hours}`);await RFRefresh.ready();
+      if(hours!==(window.getDashboardHours?.()||24))return false;
+      render(data);return true;
     } catch(e) {
       console.error('LNA comparison',e);
       document.getElementById('rfHealthHourlyNote').textContent = 'Unable to refresh LNA comparison. Previously displayed data may be stale.';
+      return {ok:false};
     } finally {loading=false;if(pending)load();}
   }
   window.loadRfHealthHourly = load;

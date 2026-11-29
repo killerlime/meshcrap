@@ -26,7 +26,14 @@
   controls.append(make('p','Physical state recorded by you. Keep the cavity filter and cable unchanged.','muted'),fold('Record a physical LNA change',changes));controls.id='lna-state-controls';
   summary=make('section',null,'card lna-evidence');summary.id='lna-evidence';
   const comparison=fold('Matched OFF / ON results',analysis,'lna-comparison');comparison.open=true;
-  main.querySelector('h2').textContent='Reception & signal trends';main.id='lna-trends';
+  main.querySelector('h2').textContent='LNA evidence';main.id='lna-trends';
+  // Graphs owns the detailed hourly plots. Keep test eligibility and results
+  // here so an LNA experiment has one place to interpret its evidence.
+  for(const id of ['rfHealthReceptionChart','rfHealthSignalChart','rfHealthEnvironmentChart']){
+   const canvas=document.getElementById(id);if(canvas){window.Chart?.getChart(canvas)?.destroy();canvas.closest('.card')?.remove();}
+  }
+  const graphLink=make('button','Open reception graphs →');graphLink.type='button';
+  graphLink.addEventListener('click',()=>document.getElementById('dashboard-tab-graphs')?.click());main.append(graphLink);
   const rules=make('div');rules.append(document.getElementById('rfHealthHourlyNote'));
   const legend=[...main.querySelectorAll('p')].find(p=>p.textContent.startsWith('Graph markers:'));if(legend)rules.append(legend);
   main.querySelector('h2').after(fold('Hourly totals and eligibility',hourly));main.append(fold('Test method and chart markers',rules));

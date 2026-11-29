@@ -80,7 +80,7 @@ def register_node_control(app, root=None):
             response=jsonify(ok=True,data={'message':'All remembered devices revoked.'});response.delete_cookie(COOKIE,secure=request.is_secure,httponly=True,samesite='Strict');return response
         if not security.may_act(body):
             return jsonify(error='Unlock settings for this action' if security.routine() else 'Unlock node controls first'),401
-        if body.get('action') not in ('state', 'send', 'save','operation','operations'):
+        if body.get('action') not in ('state', 'send', 'save','operation','operations','contact_preview','contact_import','contact_status'):
             return jsonify(error='Unsupported action'), 400
         if request.path.startswith('/api/secondary-control/'):
             try:

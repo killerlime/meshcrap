@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from flask import jsonify, request, session
+from lna_cache import shared_lna_snapshot
 
 TZ=ZoneInfo('@@TIMEZONE@@')
 OWN='@@RECEIVER_ID@@'
@@ -29,11 +30,17 @@ def gap_hours(times,start,end,threshold=180):
 
 def matched_pairs(timeline):
     states={s:[r for r in timeline if r['comparison_eligible'] and r['lna_state']==s] for s in ('OFF','ON')}
+    if not states['OFF'] or not states['ON']:return []
+    # Convert each eligible hour once; only equal local clock hours can match.
+    indexed={s:defaultdict(list) for s in ('OFF','ON')}
+    for state,rows in states.items():
+        for row in rows:
+            value=stamp(row['hour'])
+            indexed[state][value.astimezone(TZ).hour].append((value,row))
     candidates=[]
-    for off in states['OFF']:
-        for on in states['ON']:
-            a,b=stamp(off['hour']),stamp(on['hour'])
-            if a.astimezone(TZ).hour==b.astimezone(TZ).hour:
+    for hour,off_rows in indexed['OFF'].items():
+        for a,off in off_rows:
+            for b,on in indexed['ON'][hour]:
                 candidates.append((abs((a-b).total_seconds()),a,b,off,on))
     used=set();pairs=[]
     for _,a,b,off,on in sorted(candidates,key=lambda x:(x[0],x[1],x[2])):
@@ -55,11 +62,14 @@ def compare_nodes(pairs,packets):
         if p['hops_used']!=0 or p['rx_snr'] is None or not p['from_id'] or p['from_id']==OWN:continue
         hour=stamp(p['collector_time']).replace(minute=0,second=0,microsecond=0)
         grouped[(hour,p['from_id'])].append(float(p['rx_snr']))
+    # Index membership once instead of scanning every hour/node for each pair.
+    nodes_by_hour=defaultdict(set)
+    for hour,node in grouped:nodes_by_hour[hour].add(node)
     cells=defaultdict(list)
     for off,on in pairs:
         a,b=stamp(off['hour']),stamp(on['hour'])
-        nodes_a={node for h,node in grouped if h==a}
-        nodes_b={node for h,node in grouped if h==b}
+        nodes_a=nodes_by_hour[a]
+        nodes_b=nodes_by_hour[b]
         for node in nodes_a & nodes_b:
             av,bv=grouped[(a,node)],grouped[(b,node)]
             if min(len(av),len(bv))<3:continue
@@ -114,6 +124,7 @@ def register_lna_experiment(app,db_path):
         return reply({'changed':True,'experiment':c,'revision':revision(c)})
 
     @app.get('/api/lna-analysis')
+    @shared_lna_snapshot(db_path)
     def lna_analysis():
         # Use the exact eligibility rules used by the hourly chart.
         data=app.view_functions['rf_health_hourly']().get_json()

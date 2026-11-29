@@ -252,8 +252,37 @@ def log_event(event_type, message):
 # Node database snapshot
 # ------------------------------------------------------------
 
+def snapshot_identity_value(value, node_num=None):
+    """Treat default snapshot labels as missing so saved metadata survives."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if not isinstance(value, str):
+        # Hardware enum zero is UNSET; names must be strings.
+        return value if node_num is None and isinstance(value, int) and value > 0 else None
+
+    normalized = value.strip().casefold()
+    placeholders = {"", "unknown", "unset", "none"}
+    if node_num is None:
+        placeholders.add("0")
+    else:
+        ident = f"{node_num:08x}"
+        placeholders.update((ident, "!" + ident, ident[-4:],
+                             "meshtastic " + ident[-4:],
+                             "node " + ident, "node !" + ident))
+    return None if normalized in placeholders else value
+
+
 def snapshot_nodes(iface):
     nodes = getattr(iface, "nodes", {}) or {}
+
+    # Contact imports can stamp firmware last_heard without an RF reception.
+    # Preserve measured history; normal receive handling still records real packets.
+    try:
+        from contact_import_manager import imported_contact_ids
+        imported_contacts = imported_contact_ids(BASE_DIR)
+    except Exception as error:
+        imported_contacts = {n.get("num") for n in nodes.values() if isinstance(n, dict)}
+        log_event("CONTACT_PROVENANCE_UNAVAILABLE", type(error).__name__)
 
     count = 0
 
@@ -306,9 +335,9 @@ def snapshot_nodes(iface):
             """, (
                 node_num,
                 user.get("id") or node_key,
-                user.get("longName"),
-                user.get("shortName"),
-                user.get("hwModel"),
+                snapshot_identity_value(user.get("longName"), node_num),
+                snapshot_identity_value(user.get("shortName"), node_num),
+                snapshot_identity_value(user.get("hwModel")),
                 reported_role(user),
 
                 position.get("latitude"),
@@ -318,7 +347,7 @@ def snapshot_nodes(iface):
                 metrics.get("batteryLevel"),
                 metrics.get("voltage"),
 
-                node.get("lastHeard"),
+                None if node_num in imported_contacts else node.get("lastHeard"),
                 now_iso()
             ))
 
@@ -490,8 +519,9 @@ def store_received_packet(packet, interface):
             uptime
         ) = extract_metrics(decoded)
 
+        from admin_packet_privacy import packet_for_persistence
         raw_json = json.dumps(
-            packet,
+            packet_for_persistence(packet),
             default=json_default,
             separators=(",", ":")
         )
