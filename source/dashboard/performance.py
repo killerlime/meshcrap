@@ -8,6 +8,11 @@ from flask import g, request, make_response
 PATHS = {'/api/summary','/api/map','/api/noc','/api/history','/api/node',
          '/api/telemetry-history','/api/rf-environment','/api/rf-health-hourly'}
 
+# NOC includes retained-history records; avoid rescanning them every refresh.
+# Live summary/map reads keep the five-second default; writes invalidate both.
+CACHE_TTL = {'/api/noc': 60}
+
+
 def register_performance(app):
     cache=OrderedDict()
     lock=Lock()
@@ -18,7 +23,7 @@ def register_performance(app):
     # so the cache always stores the original uncompressed representation.
     @app.after_request
     def compress_read_response(response):
-        safe = request.path in PATHS | {'/','/api/coverage','/api/coverage-survey'} or (
+        safe = request.path in PATHS | {'/','/api/coverage','/api/coverage-survey','/api/receiver-comparison'} or (
             request.path.startswith('/static/') and request.path.endswith(('.js','.css')))
         if not safe or request.method != 'GET':
             return response
@@ -47,7 +52,7 @@ def register_performance(app):
         with lock:
             g.analytics_cache=(key,generation)
             item=cache.get(key)
-            if item and monotonic()-item[0]<5:
+            if item and monotonic()-item[0]<CACHE_TTL.get(request.path, 5):
                 cache.move_to_end(key)
                 response=make_response(item[1])
                 response.content_type='application/json'

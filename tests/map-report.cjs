@@ -5,5 +5,17 @@ const metrics={};vm.createContext(metrics);vm.runInContext(heard.slice(heard.ind
 const rows=[{node_id:'a',ingestor_id:'a',ingestor_name:'A',reports:10,self_report:true,kinds:[]},{node_id:'x',ingestor_id:'a',reports:2,self_report:false,kinds:[]},{node_id:'x',ingestor_id:'b',reports:1,self_report:false,kinds:[]},{node_id:'y',ingestor_id:'a',reports:3,self_report:false,kinds:[]}];
 const reports=metrics.ingestorReport(rows,[{node_id:'c',name:'C'}]);const first=reports.find(x=>x.id==='a');assert.equal(first.external,5);assert.equal(first.nodes.size,2);assert.equal(first.exclusive,1);assert.equal(first.yield,40);assert.equal(reports.find(x=>x.id==='c').yield,null);
 const code=html.slice(html.indexOf('const mapResponses='),html.indexOf('let lastMapNodes='));
-let calls=0,now=1000,fail=false,value=1;const ctx={Date:{now:()=>now},fetch:async()=>{calls++;await Promise.resolve();return {ok:!fail,status:503,json:async()=>({value})}}};vm.createContext(ctx);vm.runInContext(code,ctx);
-(async()=>{const [a,b]=await Promise.all([ctx.cachedMapResponse('/map',30000),ctx.cachedMapResponse('/map',30000)]);assert.equal(calls,1);assert.equal(a,b);assert.equal(await ctx.cachedMapResponse('/map',30000),a);now+=30001;assert.equal(await ctx.cachedMapResponse('/map',30000),a,'unchanged responses preserve layers');assert.equal(calls,2);value=2;now+=30001;const changed=await ctx.cachedMapResponse('/map',30000);assert.notEqual(changed,a);assert.equal(changed.value,2);fail=true;await assert.rejects(ctx.cachedMapResponse('/other',30000));fail=false;await ctx.cachedMapResponse('/other',30000);assert.equal(calls,5);console.log('PASS: shared requests, cache expiry, unchanged layer reuse, changed data and error recovery');})();
+let calls=0,now=1000,fail=false,value=1;
+const ctx={Date:{now:()=>now},fetch:async()=>{calls++;await Promise.resolve();return {ok:!fail,status:503,json:async()=>({value})}}};vm.createContext(ctx);vm.runInContext(code,ctx);
+(async()=>{
+ const [a,b]=await Promise.all([ctx.cachedMapResponse('/map',30000),ctx.cachedMapResponse('/map',30000)]);assert.equal(calls,1);assert.equal(a,b);assert.equal(await ctx.cachedMapResponse('/map',30000),a);
+ now+=30001;assert.equal(await ctx.cachedMapResponse('/map',30000),a,'unchanged responses preserve layers');assert.equal(calls,2);
+ value=2;now+=30001;const changed=await ctx.cachedMapResponse('/map',30000);assert.notEqual(changed,a);assert.equal(changed.value,2);
+ fail=true;await assert.rejects(ctx.cachedMapResponse('/other',30000));fail=false;await ctx.cachedMapResponse('/other',30000);assert.equal(calls,5);
+ let sharedReads=0,sharedFailure=false;
+ ctx.window={DashboardReads:{json:async path=>{assert.equal(path,'/api/map');sharedReads++;if(sharedFailure)throw Error('Unavailable');return [{node_id:'!00000001'}]}}};
+ const [one,two]=await Promise.all([ctx.cachedMapResponse('/api/map',30000),ctx.cachedMapResponse('/api/map',30000)]);assert.equal(sharedReads,1);assert.equal(one,two);assert.equal(calls,5,'map API uses the shared passive broker, not another fetch');
+ now+=30001;assert.equal(await ctx.cachedMapResponse('/api/map',30000),one,'broker clone must not recreate unchanged layers');assert.equal(sharedReads,2);
+ now+=30001;sharedFailure=true;await assert.rejects(ctx.cachedMapResponse('/api/map',30000));sharedFailure=false;assert.equal(await ctx.cachedMapResponse('/api/map',30000),one);assert.equal(sharedReads,4,'failed broker reads are not cached and have no automatic retry');
+ console.log('PASS: shared requests/broker, cache expiry, unchanged layer reuse, changed data and error recovery');
+})().catch(e=>{console.error(e);process.exitCode=1});

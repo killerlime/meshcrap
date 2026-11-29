@@ -2,6 +2,10 @@
 
 The dashboard now has a compact overview, reorderable sidebar navigation, and per-panel refresh controls. Automatic refresh waits during editing, selection, and map interaction. Pausing a panel keeps its displayed results; manual refresh remains available.
 
+Radio bench provides a shared visual style for the dashboard, node flyouts, control pages, messages, comparison, setup help, and display. It uses flat slate surfaces, restrained cyan accents, compact data typography, and square controls. Existing browsers adopt the new default once; light/dark mode and subsequent color choices remain saved. The shared styling leaves navigation, refresh, data, radio permissions, and control confirmations unchanged.
+
+See the [dashboard correctness and cohesion review](DASHBOARD-REVIEW.md) for page responsibilities, refresh guarantees, evidence rules, verification and remaining architectural work.
+
 Insights separates measured traffic from modeled improvements. What-if uses three primary choices, one layered traffic map, and collapsed advanced assumptions. Simulation controls never change radio settings. The role comparison covers current and legacy roles with explicit model limits.
 
 The Heard by report card summarizes reports, external nodes, exclusive/shared nodes, diversity per report, and directory freshness. Exclusivity is limited to the fetched sample; diversity is not delivery efficiency or uptime. The portable build retains its existing disabled external-directory policy.

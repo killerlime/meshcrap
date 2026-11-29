@@ -20,15 +20,22 @@ Meshcrap is a community project in active development. Expect rough edges and he
 - Dashboard, node details, messages, charts, coverage regions and survey reports.
 - Relative activity, direct/relayed RF statistics, local-transmission filtering and 30-day coverage aging.
 - LNA transition records, noise-floor analysis and observational comparisons.
+- Mesh explorer: observed topology, route changes, multi-node comparisons, delivery evidence and retained summaries. See [usage and limits](docs/MESH-EXPLORER.md).
+- Optional locally served geography on Node map, plus bounded dashboard performance measurements.
+- Optional RF sniffer view and quick setup wizard. The independently operated SDR receiver keeps its process, captures, keys and controls separate; see [setup](docs/RF-SNIFFER.md).
+- Optional second receiver with separate history, shared reception and paired signal comparisons; see [setup and interpretation](docs/RECEIVER-COMPARISON.md).
 - Separate What-if software simulator and optional on-demand terrain profiles; see [models and limits](docs/MESH-SIMULATOR.md).
-- Interactive Tropo forecast map loaded only when viewed; see [sources and privacy](docs/TROPO-SOURCES.md).
 - Passive receiver role comparison in Insights, with explicit assumptions and no radio mode changes.
 - Expanded recent-node details and one-time phone pairing with optional 30-day browser trust.
 - Optional authenticated radio controls through the collector's existing connection.
+- Explicit remote PKI administration with redacted reports, previews and readback verification; see [capabilities and setup](docs/REMOTE-ADMIN.md).
 - Optional Weather Underground display, configured with your own station and key.
 - Android Bluetooth survey companion source. Automatic traceroutes start after you explicitly enable surveying, with one outstanding request, 30-second minimum spacing and a 30-second timeout.
+- Native iOS dashboard-and-controls source, with private HTTPS connection setup and explicit sign-out. Bluetooth surveying remains Android-only.
 
 The Android companion is a **test build**: compilation and software tests are verified; real-phone Bluetooth/radio testing remains necessary. The dashboard does not claim that a phone GPS point proves RF coverage.
+
+The iOS client is experimental source. Its macOS workflow builds and tests an unsigned simulator app; installing a native app on an iPhone requires your own Apple build/signing setup. No signed iPhone download is provided.
 
 ## Supported setup
 
@@ -127,6 +134,27 @@ Stop releases Bluetooth so Meshtastic can reconnect. Collector authorization exp
 
 To host a locally built APK on the setup page, copy it to `<data_dir>/dashboard/survey-downloads/meshcrap-survey-test.apk`. No prebuilt APK is shipped here. Full end-to-end physical-radio verification is still a follow-up item.
 
+## Optional RF sniffer
+
+Run your SDR receiver independently, using its own installation instructions and private web interface. Then run `python meshcrap.py sniffer-setup` and restart the dashboard. The short wizard changes only whether the separate **RF sniffer** view is enabled and the operator-owned page to embed. It does not install receiver software, open ports, read channel keys or start a radio.
+
+Use a private HTTPS companion address, or an existing prefix-aware `/sniffer/` page on your dashboard host. Its authentication and control protection remain the separate receiver's responsibility. The view is unloaded when you leave it. See [RF sniffer setup and isolation](docs/RF-SNIFFER.md) for upstream licensing and troubleshooting.
+
+## Optional receiver comparison
+
+Run `python meshcrap.py receiver-setup` to configure a second dedicated TCP radio.
+Restart the dashboard and explicitly start `python meshcrap.py collect-secondary`.
+The second receiver keeps its own history and shares its collector connection
+with optional locked controls. **Receiver comparison** shows overlap, paired
+signal readings, hops and activity within the same time window. It excludes
+startup backlog and requires shared history before drawing conclusions.
+See [receiver comparison](docs/RECEIVER-COMPARISON.md). The setup wizard does not
+connect to either radio or change its settings.
+
+## iPhone dashboard and controls
+
+Open the [iOS source guide](ios/README.md) to generate the Xcode project and build it yourself. Configure your own dashboard's trusted HTTPS address; credentials are entered through the dashboard and stay in that app's web session. **Forget dashboard** clears that session and saved address. No deployment hostname or pairing key is bundled. You can also use the dashboard's installable web app from Safari over private HTTPS.
+
 ## Optional questions assistant
 
 The questions panel stays unavailable until you create `<data_dir>/ask-questions/config.json` with your own `api_key` and optional `model`. When you use it, selected local evidence, including message text, can be sent to the OpenAI API. This is independent of Potato export. No API key or assistant configuration is included.
@@ -165,6 +193,8 @@ Before upgrading, stop both services and copy the entire data directory and your
 
 After pulling a reviewed update, install dependencies, run `python meshcrap.py check`, and restart services. Schema version 1 is supported. The initializer refuses an existing unversioned database; **do not point it at an older live installation**. A migration tool for legacy personal installations is not yet included. `init` preserves an existing version-1 database and LNA history.
 
+Primary and secondary node controls can preview a Meshtastic node/contact link and add the contact through that receiver's collector-owned radio connection after an explicit review. This requires settings unlock and compatible firmware. Contact imports keep their audit and RF-provenance records in private `contact-imports.sqlite3` within each receiver's own data directory; preserve both files with their receiver data. If `.contact-import-rollout` exists in a receiver's data directory, imports are held while preview and status remain available. A deployment operator must verify the installed parser, manager, collector, bridge and dashboard versions together before deliberately clearing that hold; do not remove it automatically.
+
 ## Verification
 
 ```sh
@@ -173,6 +203,10 @@ python tests/smoke.py
 python tests/feed_policy.py
 python tests/frontend.py  # Requires Node.js
 python tests/privacy_check.py
+python tests/test_contact_import.py
+python tests/test_contact_import_manager.py
+node tests/test_node_contact.cjs
+python tests/test_contact_routes.py
 ```
 
 The Linux smoke test uses an isolated empty database and checks dashboard, coverage, message, LNA, survey and authentication behavior. It does not connect to a radio. Frontend JavaScript and Android checks are separate. New hardware should receive a manual connection, reception, control and survey test before relying on it.

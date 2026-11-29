@@ -17,8 +17,8 @@
     const d=await r.json();if(!r.ok)throw Error(d.error||'LCD control unavailable.');return d;
   }
   async function refresh() {
-    if(busy||document.hidden||!box.getClientRects().length)return;
-    try{render(await requestState());}catch(e){status.textContent='LCD: unavailable';status.dataset.level='red';note.textContent=e.message;sleep.disabled=wake.disabled=true;}
+    if(busy||document.hidden||!box.getClientRects().length)return false;
+    try{const data=await requestState();if(busy||document.hidden||!box.getClientRects().length)return false;render(data);return true;}catch(e){if(busy||document.hidden||!box.getClientRects().length)return false;status.textContent='LCD: unavailable';status.dataset.level='red';note.textContent=e.message;sleep.disabled=wake.disabled=true;return {ok:false};}
   }
   async function act(action) {
     if(busy)return;busy=true;sleep.disabled=wake.disabled=true;note.textContent=action==='sleep'?'Putting LCD to sleep…':'Waking LCD…';

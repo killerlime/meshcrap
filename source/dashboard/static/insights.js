@@ -10,8 +10,8 @@
   const tab=el('button','Insights');tab.type='button';tab.id='dashboard-tab-insights';tab.setAttribute('role','tab');tab.setAttribute('aria-selected','false');tab.setAttribute('aria-controls','dashboard-panel-insights');tab.tabIndex=-1;
   const panel=el('section',null,'dashboard-panel insights');panel.id='dashboard-panel-insights';panel.hidden=true;panel.tabIndex=0;panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',tab.id);
   nav.append(tab);main.append(panel);
-  const head=el('div',null,'insight-heading');head.append(el('h2','Your mesh, with a little perspective'),el('p','A field guide to what changed, who showed up, and the records your mesh has set.'));
-  const toolbar=el('div',null,'insight-toolbar');const refresh=el('button','Refresh insights');refresh.type='button';refresh.hidden=true;const status=el('span','Open this tab to load your briefing.');status.setAttribute('role','status');toolbar.append(refresh,status);
+  const head=el('div',null,'insight-heading');head.append(el('h2','Your mesh, with a little perspective'),el('p','Changes, active nodes and mesh records.'));
+  const toolbar=el('div',null,'insight-toolbar');const refresh=el('button','Refresh insights');refresh.type='button';refresh.hidden=true;const status=el('span','Open to load insights.');status.setAttribute('role','status');toolbar.append(refresh,status);
   const jumps=el('nav',null,'insight-jumps');jumps.setAttribute('aria-label','Insights sections');
   for(const [id,title] of [['mesh','Mesh briefing'],['improve','Improve the mesh'],['reduce','Reduce traffic'],['voices','The regulars'],['coverage','Coverage quest'],['diary','Receiver diary']]){const a=el('a',title);a.href='#insight-'+id;jumps.append(a);}
   panel.append(head,toolbar,jumps);
@@ -31,10 +31,9 @@
   const blocks={};
   const trafficScript=el('script');trafficScript.src='/static/traffic-simulator.js';document.body.append(trafficScript);
   const terrainScript=el('script');terrainScript.src='/static/heywhatsthat.js';document.body.append(terrainScript);
-  const tropoScript=el('script');tropoScript.src='/static/tropo-view.js';document.body.append(tropoScript);
   function block(id,title,sub){const section=el('section',null,'card insight-section');section.id='insight-'+id;section.append(el('h3',title),el('p',sub,'insight-sub'));const content=el('div');section.append(content);panel.append(section);blocks[id]=content;return content;}
-  block('mesh','The mesh briefing','Activity in the selected time range, compared with the same length of time before it.');
-  block('improve','What can improve the mesh?','Priorities based on reception at HQ. Review one change at a time, then compare the same time range.');
+  block('mesh','The mesh briefing','This window versus the previous window.');
+  block('improve','What can improve the mesh?','Based on HQ reception. Change one thing, then compare equal windows.');
   block('reduce','How to reduce unnecessary data','Find traffic worth reviewing without treating useful reports or acknowledgments as waste.');
   block('voices','Meet the regulars','Originating nodes heard by Receiver. A relayed packet’s signal belongs to the last radio hop, so direct-link comparisons stand on their own.');
   block('coverage','The coverage quest','A separate, cumulative coverage survey—not limited by the time-window buttons.');
@@ -43,7 +42,7 @@
   methodology.append(el('p','These statements are calculated on the Pi from saved observations. No external AI call, radio query, or new data collection is triggered. General activity includes LIVE decoded packets from other nodes, excluding routing acknowledgments, admin traffic and traceroutes. Imported metadata and startup snapshots are not counted as receptions. Position and telemetry replies may still contribute.'));
   methodology.append(el('p','“Observed minutes” means minutes containing Receiver’s regular self updates; it is a continuity indicator, not an uptime guarantee. Side-by-side windows may differ in traffic, time of day and weather. Quiet nodes are not necessarily offline. New-to-window nodes are not necessarily new to the mesh. LNA comparisons reuse the test’s matched healthy-hour rules. RF signal comparisons use direct packets only.'));
   panel.append(methodology);
-  const charts=new Map();let busy=false,pending=false,loadedHours=null;
+  const charts=new Map();let busy=false,pending=false,pendingImmediate=false,insightsRequest=null,loadedHours=null;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   function chart(canvas,type,labels,datasets,extra={}){
    const opts={responsive:true,maintainAspectRatio:false,animation:reduced.matches?false:{duration:350},plugins:{legend:{labels:{color:'#b8c9bf'}},tooltip:{callbacks:{}}},scales:type==='doughnut'?{}:{x:{ticks:{maxTicksLimit:7,maxRotation:0,color:'#b8c9bf'},grid:{display:false}},y:{beginAtZero:true,ticks:{color:'#b8c9bf'},grid:{color:'#ffffff12'}}},...extra};
@@ -59,7 +58,7 @@
    const box=clear('mesh'),a=d.current,b=d.previous;
    const rangeLabel=[...document.getElementById('dashboardTimeWindow').options].find(o=>Number(o.value)===Number(d.hours))?.textContent.trim()||windowName(d.hours);
    const currentPeriod=`the last ${rangeLabel}`,previousPeriod=`the previous ${rangeLabel}`;
-   const counts=el('div',null,'insight-metrics');counts.append(metric('Packets heard',fmt(a.packets,0),`${fmt(b.packets,0)} · ${previousPeriod}`),metric('Distinct voices',fmt(a.nodes,0),`${fmt(b.nodes,0)} · ${previousPeriod}`),metric('Known direct packets',fmt(a.direct,0),`${fmt(a.unknown_hops,0)} packets have unknown hop count`),metric('Observed minutes',fmt(a.observed_pct)+'%',`${fmt(b.observed_pct)}% · ${previousPeriod}`));box.append(counts);
+   const overviewLink=el('button','Open current reception totals →');overviewLink.type='button';overviewLink.addEventListener('click',()=>document.getElementById('dashboard-tab-overview')?.click());box.append(overviewLink);
    const observations=el('div',null,'insight-observations');box.append(observations);
    const enough=a.observed_pct>=90&&b.observed_pct>=90;
    if(!enough)note(observations,'The logbook has some blank pages',`Self updates cover ${fmt(a.observed_pct)}% during ${currentPeriod} and ${fmt(b.observed_pct)}% during ${previousPeriod}. Packet totals are real, but a fair activity trend needs more continuous collection.`,'caution');
@@ -127,30 +126,30 @@
   }
   function renderCoverage(d){const box=clear('coverage');const pct=Number(d.demonstrated_pct||0);const track=el('div',null,'insight-coverage');track.setAttribute('role','progressbar');track.setAttribute('aria-label','Demonstrated coverage toward 90 percent target');track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax','100');track.setAttribute('aria-valuenow',String(pct));const fill=el('div');fill.style.width=Math.min(100,pct)+'%';track.append(fill);box.append(track);
    const metrics=el('div',null,'insight-metrics');metrics.append(metric('Demonstrated',fmt(pct)+'%','Target: 90%'),metric('Proven cells',fmt(d.counts?.PROVEN||0,0),`${d.cell_miles}-mile grid`),metric('Untested territory',fmt(d.counts?.UNTESTED||0,0),'Untested is not failed'),metric('Evidence packets',fmt(d.evidence_packets||0,0),'Fixed and mobile nodes both count'));box.append(metrics);
-   note(box,pct>=90?'Target reached!':'Room for the next field trip',pct>=90?'The survey has reached its 90% demonstrated-coverage target. Untested cells can still be worth exploring.':`${fmt(Math.max(0,90-pct))} percentage points remain to the survey target. An empty cell means no qualifying evidence here—not proof that a radio cannot work there.`);
+   note(box,pct>=90?'Target reached!':'Room for the next field trip',pct>=90?'90% coverage target reached. Untested cells remain.':`${fmt(Math.max(0,90-pct))} percentage points remain to the survey target. An empty cell means no qualifying evidence here—not proof that a radio cannot work there.`);
    const button=el('button','Explore the coverage map');button.type='button';button.addEventListener('click',()=>document.getElementById('dashboard-tab-map')?.click());box.append(button);
   }
-  function renderDiary(d){const box=clear('diary');if(!d.events.length){note(box,'No recorded connection events','No collector start, stop, reconnect, or dashboard configuration events were recorded within this window. This does not rule out unrecorded radio or physical changes.');return;}
+  function renderDiary(d){const box=clear('diary');if(!d.events.length){note(box,'No recorded connection events','No connection or configuration events recorded in this window. Unrecorded changes are still possible.');return;}
    const list=el('ol',null,'insight-diary');for(const ev of d.events){const item=el('li');const time=el('time',stamp(ev.event_time));time.dateTime=ev.event_time;item.append(time,el('strong',({CONNECTED:'Receiver connection established',CONNECTION_ERROR:'Radio connection interrupted',START:'Collector started',STOP:'Collector stopped',WEB_CONFIG_SUBMITTED:'Radio settings submitted',CHANNEL_ORDER_CHANGED:'Channel order changed'})[ev.event_type]||ev.event_type),el('p',ev.message));list.append(item);}box.append(list);
   }
-  async function get(url){const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error(`Data unavailable (${r.status})`);return r.json();}
-  async function load(){if(panel.hidden||document.hidden)return;if(busy){pending=true;return;}busy=true;pending=false;refresh.disabled=true;const openDetails=new Set([...panel.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent));const hours=window.getDashboardHours?.()||24;status.textContent='Reading the logbook…';panel.setAttribute('aria-busy','true');
+  async function get(url){if(url.startsWith('/api/insights?'))return DashboardReads.json(url);const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error(`Data unavailable (${r.status})`);return r.json();}
+  async function load(immediate=false){if(panel.hidden||document.hidden)return false;if(busy){pending=true;if(immediate){pendingImmediate=true;if(insightsRequest)insightsRequest.immediate=true;}return false;}busy=true;pending=false;pendingImmediate=false;const request=insightsRequest={immediate};refresh.disabled=true;const openDetails=new Set([...panel.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent));const hours=window.getDashboardHours?.()||24;status.textContent='Reading the logbook…';panel.setAttribute('aria-busy','true');
    if(loadedHours!==hours){for(const id of Object.keys(blocks)){clear(id).append(el('p','Gathering observations…','insight-loading'));}}
    try{const results=await Promise.allSettled([get(`/api/insights?hours=${hours}`),get('/api/coverage')]);
-    await RFRefresh.ready();
-    if(hours!==(window.getDashboardHours?.()||24)){pending=true;return;}
+    if(!await RFRefresh.ready({immediate:()=>request.immediate,visible:()=>!panel.hidden&&!document.hidden&&hours===(window.getDashboardHours?.()||24)})){pending=hours!==(window.getDashboardHours?.()||24);return false;}
     let failed=0;const good=i=>results[i].status==='fulfilled';
     if(good(0)){renderMesh(results[0].value);renderAdvice(results[0].value,good(1)?results[1].value:null);renderVoices(results[0].value);renderDiary(results[0].value);}else{failed++;for(const id of ['mesh','improve','reduce','voices','diary'])clear(id).append(el('p','The logbook could not be read. Use Refresh insights to try again.'));}
     if(good(1))renderCoverage(results[1].value);else{failed++;clear('coverage').append(el('p','Coverage data is unavailable right now.'));}
     panel.querySelectorAll('details').forEach(d=>{if(openDetails.has(d.querySelector('summary')?.textContent))d.open=true;});loadedHours=hours;status.textContent=`Last ${windowName(hours)} · ${failed?'Some sections unavailable':'Updated'} ${new Date().toLocaleTimeString()}`;panel.classList.add('insight-loaded');
-   }catch(e){status.textContent='Unable to refresh insights. Please try again.';console.error('Insights',e);}finally{busy=false;refresh.disabled=false;panel.setAttribute('aria-busy','false');if(pending)load();}}
-  refresh.addEventListener('click',load);
-  function activate(){main.querySelectorAll('.dashboard-panel').forEach(p=>p.hidden=p!==panel);nav.querySelectorAll('[role=tab]').forEach(b=>{b.setAttribute('aria-selected',String(b===tab));b.tabIndex=b===tab?0:-1;});load();}
+    return {ok:failed===0};
+   }catch(e){status.textContent='Refresh failed. Try again.';console.error('Insights',e);return {ok:false};}finally{busy=false;insightsRequest=null;refresh.disabled=false;panel.setAttribute('aria-busy','false');if(pending)load(pendingImmediate);}}
+  refresh.addEventListener('click',()=>load(true));
+  function activate(){main.querySelectorAll('.dashboard-panel').forEach(p=>p.hidden=p!==panel);nav.querySelectorAll('[role=tab]').forEach(b=>{b.setAttribute('aria-selected',String(b===tab));b.tabIndex=b===tab?0:-1;});load(true);}
   tab.addEventListener('click',activate);
   nav.addEventListener('click',e=>{const target=e.target.closest('[role=tab]');if(target&&target!==tab){panel.hidden=true;tab.setAttribute('aria-selected','false');tab.tabIndex=-1;}});
   // One keyboard path for all existing and added tabs; click handlers retain ownership.
   nav.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;const tabs=[...nav.querySelectorAll('[role=tab]')],idx=tabs.indexOf(document.activeElement);if(idx<0)return;e.preventDefault();e.stopImmediatePropagation();const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(idx+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[next].click();tabs[next].focus();},true);
-  window.addEventListener('dashboard:time-window',load);RFRefresh.every('insights',load,120000);
+  window.addEventListener('dashboard:time-window',()=>load(true));RFRefresh.every('insights',load,120000);
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

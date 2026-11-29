@@ -1,22 +1,19 @@
 """Evidence-based node activity for the local receiver's dashboard."""
 from datetime import datetime, timezone
+from rf_evidence import rf_sql
 
 LOCAL_NODE_NUM = @@RECEIVER_NUM@@
 
 
-def summarize_nodes(conn, start, filt='1=1', params=(), now=None):
+def summarize_nodes(conn, start, filt='1=1', params=(), now=None, node_num=None):
     now = now or datetime.now(timezone.utc)
+    selection = ' AND p.from_num=?' if node_num is not None else ''
     rows = conn.execute(f"""
         WITH observations AS (
             SELECT p.*,
-              CASE WHEN p.from_num != CASE WHEN COALESCE(json_extract(CASE WHEN json_valid(p.raw_json) THEN p.raw_json ELSE '{{}}' END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')='@@RECEIVER_ID@@' THEN @@RECEIVER_NUM@@ ELSE {LOCAL_NODE_NUM} END
-                AND COALESCE(p.transport,'') NOT IN ('TRANSPORT_MQTT','TRANSPORT_INTERNAL')
-                AND CASE WHEN json_valid(p.raw_json)
-                    THEN COALESCE(json_extract(p.raw_json,'$.viaMqtt'),0) ELSE 0 END = 0
-                AND (p.transport='TRANSPORT_LORA' OR p.rx_snr IS NOT NULL OR p.rx_rssi IS NOT NULL)
-                THEN 1 ELSE 0 END AS is_rf
+              CASE WHEN {rf_sql('p')} THEN 1 ELSE 0 END AS is_rf
             FROM packets p
-            WHERE p.collector_time >= ? AND ({filt})
+            WHERE p.collector_time >= ? AND ({filt}){selection}
               AND COALESCE(p.observation_type,'LIVE')='LIVE'
               AND p.from_num IS NOT NULL
         ), totals AS (
@@ -40,15 +37,18 @@ def summarize_nodes(conn, start, filt='1=1', params=(), now=None):
         SELECT t.*, COALESCE(NULLIF(n.node_id,''),NULLIF(t.from_id,''),printf('!%08x',t.from_num)) node_id,
           COALESCE(NULLIF(trim(n.long_name),''),NULLIF(trim(n.short_name),''),NULLIF(t.from_id,''),printf('!%08x',t.from_num)) node,
           n.short_name,n.hw_model,n.role,s.hardware site_hardware,
-          CASE WHEN s.latitude IS NOT NULL AND s.longitude IS NOT NULL THEN s.latitude ELSE n.latitude END latitude,
-          CASE WHEN s.latitude IS NOT NULL AND s.longitude IS NOT NULL THEN s.longitude ELSE n.longitude END longitude,
-          CASE WHEN s.latitude IS NOT NULL AND s.longitude IS NOT NULL THEN 'Installed site'
+          CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+               AND NOT (s.latitude=0 AND s.longitude=0) THEN s.latitude ELSE n.latitude END latitude,
+          CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+               AND NOT (s.latitude=0 AND s.longitude=0) THEN s.longitude ELSE n.longitude END longitude,
+          CASE WHEN s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180
+               AND NOT (s.latitude=0 AND s.longitude=0) THEN 'Installed site'
                WHEN n.latitude IS NOT NULL AND n.longitude IS NOT NULL THEN 'Last advertised position'
                ELSE 'No position' END position_source
         FROM totals t LEFT JOIN nodes n ON n.node_num=t.from_num
         LEFT JOIN sites s ON s.site_id=(SELECT site_id FROM sites WHERE node_long_name=n.long_name ORDER BY updated_at DESC,site_id LIMIT 1)
         ORDER BY t.last_seen DESC,t.from_num
-    """, [start] + list(params)).fetchall()
+    """, [start] + list(params) + ([node_num] if node_num is not None else [])).fetchall()
     result=[]
     for row in rows:
         d=dict(row)

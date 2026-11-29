@@ -5,6 +5,7 @@ from datetime import datetime,timezone,timedelta
 from collections import defaultdict
 from flask import jsonify,request
 from lna_experiment import stamp,matched_pairs
+from lna_cache import shared_lna_snapshot, prefer_lna_time_index
 
 def extract(rows,transitions):
     points=[];seen=set()
@@ -39,6 +40,7 @@ def comparison(points,pairs):
 
 def register_lna_noise(app,db_path):
     @app.get('/api/lna-noise')
+    @shared_lna_snapshot(db_path)
     def lna_noise():
         now=datetime.now(timezone.utc)
         config=json.loads((db_path.parent/'reports'/'lna-experiment.json').read_text())
@@ -47,7 +49,7 @@ def register_lna_noise(app,db_path):
         start=max(now-timedelta(hours=hours),stamp(config['start_utc']))
         with closing(sqlite3.connect('file:'+str(db_path)+'?mode=ro',uri=True)) as c:
             c.row_factory=sqlite3.Row
-            rows=c.execute("SELECT collector_time,raw_json FROM packets WHERE from_num=? AND portnum='TELEMETRY_APP' AND collector_time>=? AND raw_json LIKE '%localStats%' ORDER BY row_id",(@@RECEIVER_NUM@@,start.isoformat())).fetchall()
+            rows=c.execute(prefer_lna_time_index(c,"SELECT collector_time,raw_json FROM packets WHERE from_num=? AND portnum='TELEMETRY_APP' AND collector_time>=? AND raw_json LIKE '%localStats%' ORDER BY row_id"),(@@RECEIVER_NUM@@,start.isoformat())).fetchall()
         points=[p for p in extract(rows,config['transitions']) if start<=stamp(p['time'])<=now]
         data=app.view_functions['rf_health_hourly']().get_json()
         matched=comparison(points,matched_pairs(data['timeline']))
