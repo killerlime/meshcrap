@@ -14,6 +14,20 @@ This is a portable extraction of a working personal installation. It starts with
 
 Meshcrap is a community project in active development. Expect rough edges and help make it better: report bugs, test your device, improve the interface and documentation, or send a pull request. Future measurement-quality ideas are in the [RF roadmap](docs/RF-ROADMAP.md); these are planning items, not enabled features. See [CONTRIBUTING.md](CONTRIBUTING.md) for a safe way to get started and the checks to run. Clean VM appliance builds are documented in [the VM guide](deploy/vm/README.md); live ISOs remain outside the current release scope.
 
+## Download 0.8.0-test
+
+The [0.8.0-test prerelease](https://github.com/killerlime/meshcrap/releases/tag/v0.8.0-test) includes the guided setup wizard and a clean Debian 12 VM appliance.
+
+| Download | Use |
+|---|---|
+| [Source ZIP](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/meshcrap-0.8.0-test-source.zip) | Install on Linux, WSL2 or your own Linux VM. Includes the dashboard, collector, setup wizard and mobile-app source. |
+| [VHDX ZIP](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/meshcrap-amd64-vhdx.zip) | Extract the x86-64 disk and its checksum, then follow [Hyper-V setup](#hyper-v-appliance). |
+| [SHA256SUMS](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/SHA256SUMS) | Verify downloaded release files. The VHDX ZIP also contains a checksum for the extracted disk. |
+
+The release page also contains build provenance, privacy audits, package inventories and [verification results](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/RELEASE-VERIFICATION.json). The source archive and VHDX were built from the same revision. No prebuilt Android APK or signed iOS app is included in this release.
+
+Python 3.11/3.12, Docker, Android and CodeQL checks passed for the release revision. The VHDX passed first-boot, setup and dashboard HTTP checks in a disposable QEMU BIOS/IDE overlay. **Native Hyper-V import remains untested.** See the [appliance guide](deploy/vm/README.md) for the tested scope and first-boot behavior.
+
 ## What is included
 
 - TCP receiver collector with reconnection handling and local SQLite history.
@@ -56,9 +70,24 @@ For a guided walkthrough, expected results, and common connection problems, see 
 
 Prefer to build everything yourself? See the [build-from-source guide](docs/BUILDING.md) for the dashboard, Android APK, demo and Raspberry Pi image recipe, including tests and signing notes. Prebuilt downloads are optional.
 
+### Hyper-V appliance
+
+1. Download and extract the [VHDX ZIP](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/meshcrap-amd64-vhdx.zip). Verify the ZIP against the release checksums and the extracted disk against its included `VHDX-SHA256SUMS`.
+2. Create a **Generation 1** Hyper-V VM. Attach `meshcrap-amd64.vhdx` to its **IDE controller**, connect your intended private/LAN virtual switch, and start with **2 CPUs and 2 GiB RAM**. The dynamic disk has a **32 GiB** capacity; expand it and its filesystem as retained history grows.
+3. Open the VM console. Log in as **`meshcrap`** using the unique temporary password shown on first boot, then change it when prompted. The appliance does not ship with a shared password or enabled SSH login.
+4. Run `sudo meshcrap-setup`. Choose the browser wizard, open its one-use HTTPS link, and compare the temporary certificate fingerprint with the console. The five steps cover your instance, receiver, private access, optional tools and a final review.
+5. After saving, return to the console. The wrapper starts the dashboard and separately asks whether to start collection. Configure your own [private HTTPS/Tailscale access](docs/REMOTE-ACCESS.md) if needed.
+
+The appliance starts without collected history, radio keys, application credentials or Tailscale enrollment. Setup leaves radio controls, remote administration, weather uploads and Tater forwarding off. See [the setup wizard guide](docs/SETUP-WIZARD.md) for details.
+
+### From source
+
+Use the released tag for the source revision matching the downloadable appliance:
+
 ```sh
 git clone https://github.com/killerlime/meshcrap.git
 cd meshcrap
+git switch --detach v0.8.0-test
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -66,7 +95,9 @@ python meshcrap.py setup-web
 python meshcrap.py serve
 ```
 
-Prefer JSON? Copy `config.example.json` to `config.json`, edit it, and run `python meshcrap.py init` instead. Both paths use the same validation and configuration format. The wizard backs up an existing configuration before replacing it; it never starts the radio or sends data. Press Enter through the defaults for an empty local dashboard.
+Open the one-use link printed by `setup-web`, review the five steps and save the configuration. The browser wizard closes after saving or after 30 minutes; it does not start collection or forwarding. It refuses to replace an existing configuration.
+
+Prefer console questions? Run `python meshcrap.py setup`; the console wizard backs up an existing configuration before replacing it. Prefer JSON? Copy `config.example.json` to `config.json`, edit it, and run `python meshcrap.py init`. All three paths use the same validation and configuration format. Choosing no receiver creates an empty local dashboard.
 
 Open **http://127.0.0.1:8080** on that computer. This is a real empty installation, not a bundled sample of someone else's mesh.
 
@@ -247,7 +278,7 @@ index definitions. Dashboard reads remain compatible without these optional inde
 
 On iPhone, open your private HTTPS dashboard in Safari and use Share → Add to Home Screen. The dashboard's Install on iPhone link walks through it. This version provides dashboard and controls; Bluetooth surveys remain Android-only. No Mac or App Store account is needed.
 
-The [clean VM appliance recipe](deploy/vm/README.md) builds a fresh Debian installation with the guided setup wizard. VHDX targets Hyper-V Generation 1 with an IDE disk. Builds verify selected formats using disposable QEMU BIOS/IDE overlays; native Hyper-V import remains unverified. You can also install the application from source in your own supported Linux VM.
+For the downloadable VHDX, follow [Hyper-V setup](#hyper-v-appliance). The [VM build recipe](deploy/vm/README.md) also documents QCOW2 and VMDK/OVA outputs for other hypervisors; those formats are not included in the 0.8.0-test release assets.
 
 A [native Raspberry Pi image candidate](deploy/pi/README.md) targets Raspberry Pi Imager's **Use custom** option with a persistent `.img.xz` (or extracted `.img`). Native ARM64 build, first-use and filesystem checks pass. Physical Pi boot testing remains outstanding; candidates are experimental, not hardware-verified releases. This replaces the live-ISO plan.
 
@@ -261,7 +292,7 @@ storage. Build from source, configure through the wizard, then start locally:
 see [Docker installation](docs/DOCKER.md). The image includes no deployment
 credentials or personal data; external feeds and remote access remain optional.
 
-Native iPhone/iPad dashboard-and-controls source is available in [ios/README.md](ios/README.md). This is an unbuilt source preview requiring Mac/Xcode validation and signing; the Safari installation remains the usable option today.
+Native iPhone/iPad dashboard-and-controls source and build instructions are available in [ios/README.md](ios/README.md). Installing it on a device requires your own Mac/Xcode signing setup; no signed app or physical-device validation is provided. Safari Add to Home Screen remains available.
 
 ## Third-party sources and licensing
 
