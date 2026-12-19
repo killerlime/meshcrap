@@ -9,11 +9,11 @@
  }
  const label=k=>k.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
  const units={temperature:'°C',relativeHumidity:'%',barometricPressure:'hPa',gasResistance:'Ω',voltage:'V',current:'mA',iaq:'index',lux:'lx',whiteLux:'lx'};
- function fields(parent,values){for(const [key,value] of Object.entries(values||{})){if(value==null||key==='raw')continue;const row=el('div');row.className='telemetry-row';row.append(el('span',label(key)),el('strong',(typeof value==='object'?JSON.stringify(value):String(value))+(units[key]?' '+units[key]:'')));parent.append(row);}}
+ function fields(parent,values){for(const [key,value] of Object.entries(values||{})){if(value==null||key==='raw')continue;const row=el('div');row.className='telemetry-row';row.dataset.metricField=key;row.append(el('span',label(key)),el('strong',(typeof value==='object'?JSON.stringify(value):String(value))+(units[key]?' '+units[key]:'')));parent.append(row);}}
  window.enhanceNodeFlyout=d=>{
   window.stopFlyoutRequests();const gen=generation,n=d.node||{},node=n.node_id,body=document.getElementById('telemetryBody');
   const section=title=>{const e=el('section');e.className='telemetry-section';const h=el('h3',title);h.className='telemetry-section-title';e.append(h);return e;};
-  const info=section('Node identity');fields(info,{'Node ID':node||telemetryNode,'Short name':n.short_name,'Long name':n.long_name,'Reported hardware':n.hw_model,'Role':n.role,'Node record updated':n.node_updated_at&&Number.isFinite(Date.parse(n.node_updated_at))?new Date(n.node_updated_at).toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'}):null});body.prepend(info);
+  const info=section('Node identity');info.dataset.nodeInfoIdentity=node;fields(info,{'Node ID':node||telemetryNode,'Short name':n.short_name,'Long name':n.long_name,'Reported hardware':n.hw_model,'Role':n.role,'Node record updated':n.node_updated_at&&Number.isFinite(Date.parse(n.node_updated_at))?new Date(n.node_updated_at).toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'}):null});body.prepend(info);
   const heard=el('div');heard.className='telemetry-row';const time=el('time',d.first_heard?new Date(d.first_heard).toLocaleString():'Not recorded');if(d.first_heard)time.dateTime=d.first_heard;heard.title='Earliest retained local radio reception; excludes imported metadata and startup snapshots.';heard.append(el('span','First heard here'),time);info.append(heard);
   for(const [key,title] of [['position','Last reported location'],['environment','Environmental metrics'],['environment_radio','Radio-reported environmental metrics']]){
    const card=section(title),item=d.details?.[key];if(key==='environment_radio'&&!item)continue;
@@ -58,7 +58,10 @@
   const controls=[];
   function disabled(){controls.forEach(([b,op])=>b.disabled=busy||!state||!node||(op==='traceroute'&&node===state.node_id));channel.disabled=busy||!state;hops.disabled=busy||!state;}
   function renderJob(job){
-   results.replaceChildren();results.append(el('h4',requestName+' · '+job.status),el('p',job.message));
+   results.replaceChildren();const remaining=Math.max(0,(deadline-Date.now())/1000);results.append(el('h4',requestName+' · '+(window.PacketDetails?.requestLabel(job,remaining)||job.status)),el('p',job.message));
+   if(job.requested_at||job.started){const at=job.requested_at||job.started;results.append(el('p','Requested '+new Date(typeof at==='number'?at*1000:at).toLocaleString()));}
+   window.PacketDetails?.append(results,job.reply_packet);
+   if(job.packet_id)results.append(el('p','Request packet '+(Number.isInteger(job.packet_id)?'0x'+job.packet_id.toString(16).padStart(8,'0'):job.packet_id)));
    if(job.result){
     if(job.operation==='traceroute'){
      const r=job.result,name=id=>state.nodes.find(n=>n.id===id)?.name||id;
@@ -72,7 +75,7 @@
   async function poll(){
    if(gen!==generation)return;
    try{const data=await api('action',{action:'operations'},jobRoute);if(gen!==generation)return;const job=data.operations.find(j=>j.id===jobId);
-    if(job){renderJob(job);if(!['waiting','acknowledged'].includes(job.status)){busy=false;disabled();status.textContent=job.message;return;}}
+    if(job){renderJob(job);if(['waiting','acknowledged'].includes(job.status))status.textContent=window.PacketDetails?.requestLabel(job,Math.max(0,(deadline-Date.now())/1000))||job.message;if(!['waiting','acknowledged'].includes(job.status)){busy=false;disabled();status.textContent=job.message;return;}}
     if(Date.now()>=deadline){busy=false;disabled();status.textContent='No completed reply within 30 seconds. A late response can still be received. Use Check for late reply; the request will not be resent.';return;}
     timer=setTimeout(poll,Math.min(2000,deadline-Date.now()));
    }catch(e){if(gen!==generation)return;busy=false;disabled();status.textContent=e.message;}

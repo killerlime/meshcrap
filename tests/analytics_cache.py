@@ -116,5 +116,23 @@ class AnalyticsCacheTests(unittest.TestCase):
         self.assertEqual(head.data,b'')
 
 
+    def test_explorer_compression_preserves_cache_policy_and_etag(self):
+        calls=[]
+        def report():
+            calls.append(1)
+            response=jsonify(rows=['evidence']*1000)
+            response.set_etag('report-one')
+            response.headers['Cache-Control']='private, no-cache'
+            return response
+        self.app.add_url_rule('/api/explorer/test-report','test-report',report)
+        plain=self.client.get('/api/explorer/test-report')
+        compressed=self.client.get('/api/explorer/test-report',headers={'Accept-Encoding':'gzip'})
+        self.assertEqual(gzip.decompress(compressed.data),plain.data)
+        self.assertEqual(compressed.get_etag(),('report-one',True))
+        self.assertEqual(compressed.headers['Cache-Control'],'private, no-cache')
+        self.assertEqual(len(calls),2)
+        self.assertNotIn('X-Analytics-Cache',compressed.headers)
+
+
 if __name__=='__main__':
     unittest.main()

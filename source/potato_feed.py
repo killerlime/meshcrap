@@ -59,7 +59,14 @@ def wire_payload(payloads):
     if port=='NODEINFO_APP':
         nodes={}
         for p in payloads:
-            node={'num':int(p['from_id'][1:],16),'user':p['user'],'lastHeard':p['rx_time'],'modem_preset':'MediumFast','protocol':'meshtastic'}
+            # CLIENT is enum zero and is omitted from decoded protobuf JSON.
+            # Export it explicitly so a remote placeholder cannot keep CLIENT_HIDDEN.
+            from google.protobuf.json_format import ParseDict
+            from meshtastic.protobuf import mesh_pb2
+            parsed_user = ParseDict(p['user'], mesh_pb2.User())
+            role = mesh_pb2.User.DESCRIPTOR.fields_by_name['role'].enum_type.values_by_number.get(parsed_user.role)
+            user = dict(p['user'], role=role.name if role else parsed_user.role)
+            node={'num':int(p['from_id'][1:],16),'user':user,'lastHeard':p['rx_time'],'modem_preset':'MediumFast','protocol':'meshtastic'}
             for key in ('snr','lora_freq'):
                 if key in p: node[key]=p[key]
             if p.get('hop_start',0)>0 and 0<=p.get('hop_limit',99)<=p['hop_start']:

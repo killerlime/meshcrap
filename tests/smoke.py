@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='meshcrap-test-') as directory:
         for route in ('/','/solar-control','/remote-admin','/api/summary','/api/map','/api/coverage','/api/coverage-survey','/api/noc',
                       '/api/channel-messages','/api/rf-environment','/api/rf-health-hourly','/api/lna-experiment',
                       '/api/lna-analysis','/api/hq-weather','/api/recovery-health','/survey-companion',
-                      '/api/node-control/session','/api/mobile-access','/api/potato-feed/status','/api/role-comparison?hours=24',
+                      '/api/node-control/session','/api/mobile-access','/api/potato-feed/status',
                       '/api/explorer/nodes','/api/explorer/topology','/api/explorer/routes',
                       '/api/explorer/telemetry?nodes=!23456789','/api/explorer/history',
                       '/api/explorer/delivery','/api/explorer/performance','/api/explorer/map-pack'):
@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(prefix='meshcrap-test-') as directory:
                 assert response.status_code==200,(route,response.status_code,response.get_json(silent=True))
             except Exception as error:
                 failures.append((route,repr(error)))
+        assert client.get('/api/role-comparison?hours=24',base_url='http://localhost').status_code==404
         assert client.post('/api/coverage-survey',json={}).status_code in (401,403)
         assert client.get('/api/msp-ingestors').status_code==501
         assert client.get('/api/solar-control/report').status_code==401

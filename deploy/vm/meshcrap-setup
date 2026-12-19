@@ -5,7 +5,19 @@ cd /opt/meshcrap
 echo 'Addresses assigned to this VM:'
 hostname -I
 echo 'Choose private-network access in the wizard to open the dashboard from another device.'
-runuser -u meshcrap -- .venv/bin/python meshcrap.py setup
+if [ -f config.json ]; then
+  echo 'An existing configuration is present. The console wizard can back it up before replacing it.'
+  runuser -u meshcrap -- .venv/bin/python meshcrap.py setup
+else
+  echo 'Choose setup: 1 = guided browser wizard (recommended), 2 = console questions'
+  read -r -p 'Setup method [1]: ' method
+  if [ "$method" = 2 ]; then
+    runuser -u meshcrap -- .venv/bin/python meshcrap.py setup
+  else
+    echo 'Open the HTTPS link printed below. Compare the setup certificate fingerprint if your browser asks.'
+    runuser -u meshcrap -- .venv/bin/python meshcrap.py --setup-bind 0.0.0.0 setup-web
+  fi
+fi
 if [ ! -f config.json ]; then exit 0; fi
 systemctl enable --now meshcrap-dashboard
 echo 'Dashboard service started. Radio collection remains off.'

@@ -10,6 +10,12 @@ The standard Meshtastic remote-admin protocol does **not** enumerate the remote 
 
 The LoRa `ignore_incoming` setting is a separate radio receive block list. It is readable and supports verification by reading the configuration back. The target and configured administration radios are protected against being placed in that list.
 
+## Send a contact to a remote radio
+
+The **Send a contact** card accepts a known receiver-cache contact or a Meshtastic contact link. Read device metadata to establish the admin session, review the contact ID and public-key fingerprint, and type the remote target ID before sending once. Missing or zero public keys, changed cache identities, expired previews and excluded contacts are blocked. The contact payload stays in memory; saved audit records contain identity summaries and fingerprints rather than the full link or key bytes.
+
+This sends `add_contact` through the existing collector-owned admin connection. It does not add a local RF observation or grant admin permission. Most firmware roles favorite an added contact; CLIENT_BASE needs the separate Favorite action after the contact acknowledgment. No second command is sent automatically. An acknowledgment confirms delivery only; this feature does not enumerate or verify the remote node database.
+
 ## Changes and verification
 
 Read a section, edit supported fields, inspect the target and preview, then explicitly apply. Every operation names its target; switching the selector cannot redirect an existing preview or late reply. The manager patches a complete in-memory protobuf section instead of reconstructing one from a redacted report. Preview revisions, session freshness, gateway identity and the target public-key fingerprint are checked before transmission. A stale preview needs another read.

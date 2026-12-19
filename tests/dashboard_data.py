@@ -43,7 +43,7 @@ class DashboardDataTests(unittest.TestCase):
         self.app.testing = True
         area_helpers = {}
         exec(rendered(ROOT / 'source/dashboard/coverage_areas.py'), area_helpers)
-        self.namespace = dict(app=self.app, jsonify=jsonify, request=request, db=self.connect,
+        self.namespace = dict(app=self.app, jsonify=jsonify, request=request, db=self.connect,sqlite3=sqlite3,
                               nowutc=lambda: NOW, timedelta=timedelta, rf_sql=self.rf['rf_sql'],
                               summarize_nodes=self.summarize, DB=self.path, host_health=lambda root: {},
                               datetime=datetime, timezone=timezone,
@@ -212,6 +212,70 @@ class DashboardDataTests(unittest.TestCase):
         stale = next(cell for cell in populated if cell['status']=='STALE')
         self.assertEqual((stale['current_samples'],stale['stale_samples']),(0,1))
 
+    def test_mobile_reception_validates_receiver_cell_without_hq_signal(self):
+        at=datetime.now(timezone.utc).timestamp()
+        mobile=dict(id='0:0',samples=1,senders=2,receivers=1,last_seen=at,avg_snr=None,avg_rssi=None)
+        phone=Mock();phone.coverage.return_value=dict(current_cells=[mobile],stale_cells=[])
+        self.app.extensions['survey_phone']=phone
+        coverage=self.client.get('/api/coverage').json
+        phone.coverage.assert_called_once_with('home')
+        cell=next(c for c in coverage['cells'] if c['id']=='0:0')
+        self.assertEqual((cell['status'],cell['current_samples'],cell['mobile_current_samples']),('PROVEN',1,1))
+        self.assertTrue(cell['mobile_only'])
+        self.assertIsNone(cell['avg_snr'])
+        self.assertIsNone(cell['direct_pct'])
+        self.assertEqual((coverage['mobile_validated_cells'],coverage['evidence_packets'],coverage['total_evidence_packets']),(1,1,1))
+
+    def test_current_mobile_reception_does_not_relabel_old_hq_signal(self):
+        now=datetime.now(timezone.utc)
+        self.packet(1,latitude=40.001,longitude=-99.999,collector_time=(now-timedelta(days=31)).isoformat(),rx_snr=10)
+        mobile=dict(id='0:0',samples=2,senders=1,receivers=1,last_seen=now.timestamp(),avg_snr=-18,avg_rssi=-115)
+        phone=Mock();phone.coverage.return_value=dict(current_cells=[mobile],stale_cells=[])
+        self.app.extensions['survey_phone']=phone
+        coverage=self.client.get('/api/coverage').json
+        cell=next(c for c in coverage['cells'] if c['id']=='0:0')
+        self.assertEqual(cell['status'],'PROVEN')
+        self.assertEqual((cell['current_samples'],cell['stale_samples'],cell['samples']),(2,1,2))
+        self.assertEqual((cell['hq_current_samples'],cell['hq_stale_samples']),(0,1))
+        self.assertIsNone(cell['avg_snr'])
+        self.assertEqual(cell['mobile_avg_snr'],-18)
+        self.assertEqual((coverage['evidence_packets'],coverage['stale_evidence_packets']),(2,1))
+
+    def test_stale_mobile_receptions_do_not_refresh_current_hq_coverage(self):
+        now=datetime.now(timezone.utc)
+        self.packet(1,latitude=40.001,longitude=-99.999,collector_time=now.isoformat(),rx_snr=-20)
+        old=dict(id='0:0',samples=9,senders=2,receivers=1,last_seen=(now-timedelta(days=31)).timestamp(),avg_snr=8,avg_rssi=-60)
+        phone=Mock();phone.coverage.return_value=dict(current_cells=[],stale_cells=[old])
+        self.app.extensions['survey_phone']=phone
+        coverage=self.client.get('/api/coverage').json
+        cell=next(c for c in coverage['cells'] if c['id']=='0:0')
+        self.assertEqual(cell['status'],'MARGINAL')
+        self.assertEqual((cell['samples'],cell['current_samples'],cell['stale_samples']),(1,1,9))
+        self.assertEqual(cell['avg_snr'],-20)
+        self.assertIsNone(cell['mobile_avg_snr'])
+        self.assertEqual(coverage['mobile_validated_cells'],0)
+
+    def test_unavailable_mobile_history_keeps_hq_grid_and_reports_gap(self):
+        now=datetime.now(timezone.utc)
+        self.packet(1,latitude=40.001,longitude=-99.999,collector_time=now.isoformat())
+        phone=Mock();phone.coverage.side_effect=sqlite3.OperationalError('database busy')
+        self.app.extensions['survey_phone']=phone
+        coverage=self.client.get('/api/coverage').json
+        self.assertEqual(coverage['mobile_coverage_status'],'unavailable')
+        self.assertEqual(coverage['evidence_packets'],1)
+        self.assertEqual(coverage['counts']['MARGINAL'],1)
+
+    def test_stale_mobile_only_cell_retains_history(self):
+        at=(datetime.now(timezone.utc)-timedelta(days=31)).timestamp()
+        mobile=dict(id='0:0',samples=2,senders=1,receivers=1,last_seen=at,avg_snr=None,avg_rssi=None)
+        phone=Mock();phone.coverage.return_value=dict(current_cells=[],stale_cells=[mobile])
+        self.app.extensions['survey_phone']=phone
+        coverage=self.client.get('/api/coverage').json
+        cell=next(c for c in coverage['cells'] if c['id']=='0:0')
+        self.assertEqual((cell['status'],cell['current_samples'],cell['stale_samples']),('STALE',0,2))
+        self.assertEqual((coverage['mobile_validated_cells'],coverage['mobile_stale_cells']),(0,1))
+        self.assertEqual((coverage['evidence_packets'],coverage['stale_evidence_packets']),(0,2))
+
     def test_coverage_hop_metrics_exclude_unknowns_without_losing_receipts(self):
         now = datetime.now(timezone.utc)
         unknowns = [None,255,-1,'unknown',1.5]
@@ -269,6 +333,31 @@ class DashboardDataTests(unittest.TestCase):
             self.assertTrue(any('idx_packets_from_num' in row['detail'] for row in plan))
         finally:
             conn.close()
+
+    def test_summary_evaluates_reception_eligibility_once_per_receipt(self):
+        for row in range(1,6):self.packet(row)
+        calls=[]
+        with closing(self.connect()) as conn:
+            conn.create_function('eligibility_probe',1,lambda number:calls.append(number) or 1)
+            self.summarize.__globals__['rf_sql']=lambda alias:'eligibility_probe('+alias+'.from_num)'
+            rows=self.summarize(conn,(NOW-timedelta(days=1)).isoformat(),now=NOW)
+        self.assertEqual(rows[0]['rf_packets'],5)
+        self.assertEqual(len(calls),5,'aggregate columns must reuse the eligibility result')
+
+    def test_covering_summary_index_preserves_long_history(self):
+        from read_indexes import install,statements
+        self.packet(1,collector_time=(NOW-timedelta(days=100)).isoformat())
+        self.packet(2,rx_snr=None,hops_used=None)
+        self.packet(3,from_num=99,from_id='!00000063')
+        self.packet(4,observation_type='BUFFERED')
+        with closing(self.connect()) as conn:
+            start=(NOW-timedelta(days=180)).isoformat()
+            before=self.summarize(conn,start,now=NOW)
+            install(conn,statements(self.rf['rf_sql']('p').replace('p.','')))
+            queries=[];conn.set_trace_callback(queries.append)
+            after=self.summarize(conn,start,now=NOW)
+        self.assertEqual(before,after)
+        self.assertTrue(any('FROM packets p INDEXED BY idx_packets_node_statistics' in query for query in queries))
 
 
 if __name__ == '__main__':

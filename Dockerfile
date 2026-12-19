@@ -12,7 +12,8 @@ RUN pip install --no-cache-dir -r requirements.txt && pip check \
     && groupadd --gid 10001 meshcrap \
     && useradd --uid 10001 --gid 10001 --no-create-home meshcrap \
     && mkdir /data && chown 10001:10001 /data
-COPY meshcrap.py setup_wizard.py schema.sql config.example.json LICENSE THIRD_PARTY_NOTICES.md ./
+COPY meshcrap.py setup_wizard.py setup_web.py schema.sql config.example.json LICENSE THIRD_PARTY_NOTICES.md ./
+COPY setup-ui/ ./setup-ui/
 COPY licenses/ ./licenses/
 COPY source/ ./source/
 COPY deploy/docker/entrypoint.py ./container_entrypoint.py

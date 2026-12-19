@@ -12,6 +12,11 @@ PATHS = {'/api/summary','/api/map','/api/noc','/api/history','/api/node',
 # Live summary/map reads keep the five-second default; writes invalidate both.
 CACHE_TTL = {'/api/noc': 60}
 
+# Compress large read-only reports without changing their own cache policy.
+REPORT_PATHS = {'/api/insights','/api/relay-activity',
+                '/api/receiver-performance','/api/lna-analysis'}
+
+
 
 def register_performance(app):
     cache=OrderedDict()
@@ -23,7 +28,7 @@ def register_performance(app):
     # so the cache always stores the original uncompressed representation.
     @app.after_request
     def compress_read_response(response):
-        safe = request.path in PATHS | {'/','/api/coverage','/api/coverage-survey','/api/receiver-comparison'} or (
+        safe = request.path.startswith('/api/explorer/') or request.path in REPORT_PATHS | PATHS | {'/','/api/coverage','/api/coverage-survey','/api/receiver-comparison'} or (
             request.path.startswith('/static/') and request.path.endswith(('.js','.css')))
         if not safe or request.method != 'GET':
             return response

@@ -4,3 +4,4 @@ protobuf>=6,<7
 Pypubsub>=4,<5
 tzdata>=2025.1
 waitress==3.0.2
+cryptography>=51.0.1,<52

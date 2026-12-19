@@ -1,0 +1,24 @@
+.receiver-performance .performance-tools{display:flex;gap:18px;flex-wrap:wrap;align-items:end;margin-bottom:14px}
+.receiver-performance .performance-tools label{display:grid;gap:6px;font-size:13px}
+.receiver-performance select{min-height:38px;max-width:100%;background:var(--card,#20211f);color:var(--text,#e3e0d6);border:1px solid var(--border,#55564f);padding:7px 10px;border-radius:3px}
+.receiver-performance .performance-download{display:inline-block;padding:8px 0;color:var(--accent,#d6b570)}
+.receiver-performance .performance-download:not([href]){pointer-events:none;opacity:.5}
+.receiver-performance .performance-marker{border-left:3px solid #d6b570;padding:12px 16px;background:var(--card,#20211f);display:grid;gap:5px;margin:16px 0}
+.receiver-performance .performance-marker small,.receiver-performance .muted{color:var(--muted,#b3b1a6)}
+.receiver-performance .performance-status{min-height:1.5em}
+.receiver-performance .performance-assessment{font-size:15px;line-height:1.5;max-width:88ch}
+.receiver-performance .performance-warning{border-left:3px solid #d6b570;padding:9px 12px;color:var(--text,#e3e0d6);background:var(--card,#20211f);max-width:95ch}
+.receiver-performance .performance-windows,.receiver-performance .performance-plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+.receiver-performance .performance-windows .card,.receiver-performance .performance-plots .card{padding:16px;border-radius:3px;min-width:0}
+.receiver-performance h3{font-size:15px;margin:0 0 12px}
+.receiver-performance .performance-table{overflow-x:auto;margin:18px 0;border:1px solid var(--border,#494b44)}
+.receiver-performance table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.receiver-performance caption{text-align:left;padding:12px;font-weight:600;background:var(--card,#20211f)}
+.receiver-performance th,.receiver-performance td{padding:10px 12px;border-bottom:1px solid var(--border,#494b44);text-align:right;white-space:nowrap}
+.receiver-performance th:first-child,.receiver-performance td:first-child{text-align:left}
+.receiver-performance tbody th{font-weight:400}
+.receiver-performance .performance-chart{height:260px;position:relative}
+.receiver-performance details{margin:18px 0;border-top:1px solid var(--border,#494b44);padding-top:12px}
+.receiver-performance summary{cursor:pointer;font-weight:600}
+.receiver-performance details p{max-width:95ch;line-height:1.6}
+@media(max-width:850px){.receiver-performance .performance-windows,.receiver-performance .performance-plots{grid-template-columns:1fr}.receiver-performance .performance-tools label{width:100%}.receiver-performance select{width:100%}.receiver-performance th,.receiver-performance td{padding:9px}.receiver-performance .performance-chart{height:230px}}

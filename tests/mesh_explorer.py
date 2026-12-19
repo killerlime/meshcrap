@@ -112,4 +112,83 @@ class Tests(unittest.TestCase):
   path.with_name('offline-map-attribution.txt').write_text('Example data author')
   self.assertEqual(self.client.get('/api/explorer/map-pack').json['attribution'],'Example data author')
 
+ def test_sparse_history_preserves_arrival_order_and_limit(self):
+  self.insert(1,ago=5);self.insert(2,ago=7200);self.insert(3,ago=10)
+  with connection(self.db) as c:
+   c.execute('CREATE INDEX idx_packets_collector_time ON packets(collector_time)')
+   c.execute('CREATE INDEX idx_packets_port_time ON packets(portnum,collector_time)')
+  rows,truncated=m.window_rows(self.db,1,limit=1)
+  self.assertEqual([r['row_id'] for r in rows],[3]);self.assertTrue(truncated)
+  rows,truncated=m.window_rows(self.db,1,('NODEINFO_APP',),3)
+  self.assertEqual([r['row_id'] for r in rows],[3,1]);self.assertFalse(truncated)
+
+ def test_slow_report_does_not_hold_other_views_cache_lock(self):
+  import threading
+  from unittest.mock import patch
+  entered=threading.Event();release=threading.Event();finished=[]
+  original=m.topology
+  def slow(*args):
+   entered.set()
+   if not release.wait(3):raise RuntimeError('Test release timed out')
+   return original(*args)
+  def run():
+   with self.app.test_client() as client:finished.append(client.get('/api/explorer/topology').status_code)
+  with patch.object(m,'topology',side_effect=slow):
+   worker=threading.Thread(target=run);worker.start()
+   try:
+    self.assertTrue(entered.wait(2))
+    start=time.monotonic()
+    self.assertEqual(self.client.get('/api/explorer/nodes').status_code,200)
+    self.assertLess(time.monotonic()-start,.5)
+   finally:release.set();worker.join(4)
+  self.assertEqual(finished,[200])
+
+ def test_self_reports_do_not_consume_remote_evidence_limit(self):
+  self.insert(1)
+  self.insert(2,origin=3,raw={'decoded':{'largeSelfReport':'x'*50000}})
+  self.insert(3,observation_type='BUFFERED')
+  rows,truncated=m.window_rows(self.db,24,limit=1,receiver='!00000003')
+  self.assertEqual([r['row_id'] for r in rows],[1]);self.assertFalse(truncated)
+
+ def test_time_hint_rejects_partial_or_wrong_columns(self):
+  with connection(self.db) as c:
+   c.execute('CREATE INDEX idx_packets_collector_time ON packets(collector_time) WHERE from_num=1')
+  self.assertEqual(m.time_index_hint(self.db),'')
+  with connection(self.db) as c:
+   c.execute('DROP INDEX idx_packets_collector_time')
+   c.execute('CREATE INDEX idx_packets_collector_time ON packets(from_num)')
+  self.assertEqual(m.time_index_hint(self.db),'')
+  with connection(self.db) as c:
+   c.execute('DROP INDEX idx_packets_collector_time')
+   c.execute('CREATE INDEX idx_packets_collector_time ON packets(collector_time)')
+  self.assertEqual(m.time_index_hint(self.db),' INDEXED BY idx_packets_collector_time')
+
+ def test_compressed_reports_accept_weak_conditional_etags(self):
+  from performance import register_performance as register_compression
+  register_compression(self.app)
+  with connection(self.db) as c:
+   c.executemany('INSERT INTO nodes VALUES(?,?,?,?,?)',[(n,'!%08x'%n,'Node '+str(n),'N','CLIENT') for n in range(10,100)])
+  first=self.client.get('/api/explorer/nodes',headers={'Accept-Encoding':'gzip'})
+  self.assertEqual(first.headers['Content-Encoding'],'gzip')
+  etag=first.headers['ETag'];self.assertTrue(etag.startswith('W/'))
+  for value in [etag,'"another-version", '+etag]:
+   response=self.client.get('/api/explorer/nodes',headers={'Accept-Encoding':'gzip','If-None-Match':value})
+   self.assertEqual(response.status_code,304)
+   self.assertEqual(response.data,b'')
+
+ def test_delivery_uses_verified_routing_time_index(self):
+  from unittest.mock import patch
+  import message_evidence
+  with connection(self.db) as c:
+   c.execute('CREATE INDEX idx_packets_port_time ON packets(portnum,collector_time)')
+   c.execute('INSERT INTO web_sent_messages VALUES(3,90,0,1,?,?)',('test',(self.now-timedelta(seconds=60)).isoformat()))
+  self.insert(1,port='ROUTING_APP',raw={'decoded':{'requestId':90,'routing':{}}})
+  original=sqlite3.connect;queries=[]
+  def traced(*args,**kwargs):
+   conn=original(*args,**kwargs);conn.set_trace_callback(queries.append);return conn
+  with patch.object(message_evidence.sqlite3,'connect',side_effect=traced):
+   result=enrich(self.db,[dict(id='sent:90',sender_id='!00000003',direction='sent')])
+  self.assertEqual(result[0]['delivery']['state'],'acknowledged')
+  self.assertTrue(any('FROM packets INDEXED BY idx_packets_port_time' in query for query in queries))
+
 if __name__=='__main__':unittest.main()

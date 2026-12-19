@@ -8,6 +8,7 @@ set -eu
 cd /opt/meshcrap
 .venv/bin/python tests/efficiency.py > /tmp/meshcrap-test.log 2>&1
 .venv/bin/python tests/smoke.py >> /tmp/meshcrap-test.log 2>&1
+.venv/bin/python tests/setup_web.py >> /tmp/meshcrap-test.log 2>&1
 printf '\nMESHCRAP_APP_VERIFIED\n' > /dev/ttyS0
 EOF
 cat > "$work/check-app.service" <<'EOF'
@@ -21,7 +22,7 @@ StandardOutput=null
 [Install]
 WantedBy=multi-user.target
 EOF
-for format in qcow2 vhdx vmdk; do
+for format in ${MESHCRAP_VM_FORMATS:-"qcow2 vhdx vmdk"}; do
   echo "Testing $format BIOS boot and dashboard"
   disk=$(realpath "dist/vm/meshcrap-amd64.$format")
   overlay="$work/test-$format.qcow2"

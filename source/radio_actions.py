@@ -41,8 +41,8 @@ class RadioActions:
     def history(self):
         with self.lock:
             for job in self.jobs.values():
-                if job['status'] in ('waiting','acknowledged') and time.time()-job['started']>180:
-                    job.update(status='timeout',message='No matching response within three minutes. The node may be offline or not support this request.')
+                if job['status'] in ('waiting','acknowledged') and time.time()-job['started']>30:
+                    job.update(status='timeout',message='No matching response within 30 seconds. The node may be offline or not support this request.')
             return copy.deepcopy(list(self.jobs.values())[-30:][::-1])
 
     def run(self,request,iface):
@@ -56,7 +56,7 @@ class RadioActions:
             import re, sqlite3
             if isinstance(destination, str) and re.fullmatch(r'![0-9a-f]{8}', destination) and 0 < int(destination[1:], 16) < 0xffffffff:
                 with sqlite3.connect((self.base / 'mesh.db').resolve().as_uri() + '?mode=ro', uri=True, timeout=2) as db:
-                    known = db.execute('SELECT 1 FROM nodes WHERE node_num=? AND node_id=? LIMIT 1', (int(destination[1:], 16), destination)).fetchone() is not None
+                    known = db.execute("SELECT 1 FROM nodes WHERE node_num=? AND (node_id=? OR node_id IS NULL OR node_id='') LIMIT 1", (int(destination[1:], 16), destination)).fetchone() is not None
         if not known:raise ValueError('Choose a known destination node')
         if operation in LOCAL and destination!=own:raise ValueError('This maintenance action applies only to Receiver')
         if operation in ('favorite','unfavorite','ignore','unignore','remove_node','traceroute') and destination==own:raise ValueError('Choose another node for this action')
@@ -147,5 +147,7 @@ class RadioActions:
                     if port=='TRACEROUTE_APP':
                         result['route']=[f'!{n:08x}' for n in value.route];result['routeBack']=[f'!{n:08x}' for n in value.route_back]
                         result['returnRouteAvailable']='hopStart' in packet and len(value.snr_back)==len(value.route_back)+1
+                    from dashboard.packet_details import describe_packet
+                    job['reply_packet'] = describe_packet(packet)
                     job.update(status='complete',message='Identity read directly from the device; this is not an RF reception.' if job.get('transport')=='direct' else 'Response received.',result=result)
                 except (ValueError,TypeError,KeyError,DecodeError):job.update(status='failed',message='The response could not be decoded.')

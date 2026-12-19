@@ -6,8 +6,10 @@
   const exportButton=document.getElementById("exportMessagesCsv");
   const element=(tag,text,cls)=>{const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;return el;};
   const search=document.getElementById('messageSearch');let visible=[];
+  const openDetails=new Set();
   function render(){
     if(!loaded)return;
+    list.querySelectorAll('article[data-message-key]').forEach(article=>article.querySelectorAll('.packet-inspector').forEach((box,index)=>{const key=article.dataset.messageKey+':'+index;if(box.open)openDetails.add(key);else openDetails.delete(key);}));
     const term=search.value.trim().toLowerCase();
     visible=loaded.messages.filter(m=>[m.sender,m.sender_id,m.text].some(v=>String(v||'').toLowerCase().includes(term)));
     const content=document.createDocumentFragment();let day=null;
@@ -15,9 +17,14 @@
       const date=new Date(msg.received_at),key=date.toLocaleDateString();
       if(day!==key){content.append(element('h2',date.toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric',year:'numeric'}),'console-day'));day=key;}
       const article=element('article',''),meta=element('div','','meta'),stamp=element('time',date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'}),'muted');stamp.dateTime=msg.received_at;stamp.title=date.toLocaleString();
+      article.dataset.messageKey=String(msg.id);
       meta.append(element('span',msg.sender,'sender'),stamp);article.append(meta,element('p',msg.text,'message'));
       const detail=[msg.sender_id];if(msg.direction==='sent')detail.push(msg.delivery?.detail||'Submitted to radio · delivery unconfirmed');if(msg.snr!=null)detail.push('SNR '+msg.snr+' dB');if(msg.hops!=null)detail.push(msg.hops===0?'Direct':msg.hops+' hops');
-      article.append(element('div',detail.join(' · '),'muted details'));content.append(article);
+      article.append(element('div',detail.join(' · '),'muted details'));
+      window.PacketDetails?.append(article,msg.packet_details);
+      if(msg.delivery?.ack_packet){const ack=element('section','');ack.append(element('strong','Acknowledgment packet'));window.PacketDetails?.append(ack,msg.delivery.ack_packet);article.append(ack);}
+      article.querySelectorAll('.packet-inspector').forEach((box,index)=>box.open=openDetails.has(String(msg.id)+':'+index));
+      content.append(article);
     }
     if(!visible.length&&loaded.messages.length)content.append(element('p','No messages match this search.','muted'));
     list.replaceChildren(content);exportButton.disabled=!visible.length;

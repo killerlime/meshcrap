@@ -18,14 +18,21 @@ def enrich(database, messages):
     if not messages:return messages
     with closing(sqlite3.connect(Path(database).resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as c:
         c.row_factory=sqlite3.Row
-        end=time.monotonic()+1.5
+        # Cold SD-card reads can exceed the explorer's short metadata budget.
+        # Keep delivery evidence bounded below the browser's 15-second deadline.
+        end=time.monotonic()+5
         c.set_progress_handler(lambda:int(time.monotonic()>end),1000)
         c.execute('PRAGMA query_only=ON')
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='web_sent_messages'").fetchone():return messages
         submitted=[dict(r) for r in c.execute('SELECT * FROM web_sent_messages ORDER BY submitted_at DESC LIMIT 300')]
         earliest=min((r['submitted_at'] for r in submitted),default=None)
         if not earliest:return messages
-        replies=c.execute("SELECT raw_json,collector_time,from_num,to_num,channel,observation_type,transport FROM packets WHERE portnum='ROUTING_APP' AND collector_time>=? ORDER BY row_id DESC LIMIT 3000",(earliest,)).fetchall()
+        hint=''
+        for name,columns in [('idx_packets_port_time',['portnum','collector_time']),('idx_packets_portnum',['portnum'])]:
+            if c.execute("SELECT 1 FROM pragma_index_list('packets') WHERE name=? AND partial=0",(name,)).fetchone():
+                if [row['name'] for row in c.execute('SELECT name FROM pragma_index_info(?) ORDER BY seqno',(name,))]==columns:
+                    hint=' INDEXED BY '+name;break
+        replies=c.execute("SELECT raw_json,collector_time,from_num,to_num,channel,observation_type,transport FROM packets WHERE row_id IN (SELECT row_id FROM packets"+hint+" WHERE portnum='ROUTING_APP' AND collector_time>=? ORDER BY row_id DESC LIMIT 3000) ORDER BY row_id DESC",(earliest,)).fetchall()
     by_key={(f"!{s['sender_num']:08x}",s['packet_id']):s for s in submitted}
     evidence={}
     for r in replies:
@@ -46,7 +53,8 @@ def enrich(database, messages):
             if key not in evidence:
                 evidence[key]={'state':'acknowledged' if reason in ('NONE',0) else 'failed',
                      'detail':'Acknowledged by one peer; this is not proof every recipient received it.' if s['destination_num']==0xffffffff and reason in ('NONE',0) else 'Destination acknowledged receipt.' if reason in ('NONE',0) else 'Routing reply: '+str(reason)[:80],
-                     'at':r['collector_time']}
+                     'at':r['collector_time'],
+                     'ack_packet':__import__('packet_details').describe_packet(p)}
         except (ValueError,TypeError,AttributeError):continue
     for m in messages:
         try:pid=int(str(m['id']).split(':')[-1]) if m.get('direction')=='sent' else m.get('packet_id')

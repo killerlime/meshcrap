@@ -49,7 +49,7 @@ def prepare():
     installation = GENERATED / 'installation'
     installation.mkdir()
     # The Python extractor's paths entries must be directories, not root files.
-    for name in ('meshcrap.py', 'setup_wizard.py'):
+    for name in ('meshcrap.py', 'setup_wizard.py', 'setup_web.py'):
         source = ROOT / name
         target = installation / name
         shutil.copyfile(source, target)

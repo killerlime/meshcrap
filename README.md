@@ -12,7 +12,7 @@ This is a portable extraction of a working personal installation. It starts with
 
 **Experimental software, provided as-is.** Coverage and analysis are observational, not guarantees. Do not rely on Meshcrap for emergency communications or safety-critical decisions. Read the [project notice and operational limits](docs/PROJECT-NOTICE.md) and the applicable [licenses](#licensing).
 
-Meshcrap is a community project in active development. Expect rough edges and help make it better: report bugs, test your device, improve the interface and documentation, or send a pull request. Future measurement-quality ideas are in the [RF roadmap](docs/RF-ROADMAP.md); these are planning items, not enabled features. See [CONTRIBUTING.md](CONTRIBUTING.md) for a safe way to get started and the checks to run. VM appliance images and live ISOs are outside the current release scope.
+Meshcrap is a community project in active development. Expect rough edges and help make it better: report bugs, test your device, improve the interface and documentation, or send a pull request. Future measurement-quality ideas are in the [RF roadmap](docs/RF-ROADMAP.md); these are planning items, not enabled features. See [CONTRIBUTING.md](CONTRIBUTING.md) for a safe way to get started and the checks to run. Clean VM appliance builds are documented in [the VM guide](deploy/vm/README.md); live ISOs remain outside the current release scope.
 
 ## What is included
 
@@ -25,10 +25,13 @@ Meshcrap is a community project in active development. Expect rough edges and he
 - Optional RF sniffer view and quick setup wizard. The independently operated SDR receiver keeps its process, captures, keys and controls separate; see [setup](docs/RF-SNIFFER.md).
 - Optional second receiver with separate history, shared reception and paired signal comparisons; see [setup and interpretation](docs/RECEIVER-COMPARISON.md).
 - Separate What-if software simulator and optional on-demand terrain profiles; see [models and limits](docs/MESH-SIMULATOR.md).
-- Passive receiver role comparison in Insights, with explicit assumptions and no radio mode changes.
+- Reception Performance comparisons using saved role changes and observations, with no automatic radio mode changes.
+- A private, one-time [browser setup wizard](docs/SETUP-WIZARD.md) for fresh source installs and VM appliances; console setup remains available.
 - Expanded recent-node details and one-time phone pairing with optional 30-day browser trust.
 - Optional authenticated radio controls through the collector's existing connection.
 - Explicit remote PKI administration with redacted reports, previews and readback verification; see [capabilities and setup](docs/REMOTE-ADMIN.md).
+- Remote contact sending with key-fingerprint review, packet-envelope inspectors and clearer request states.
+- Private passive signal-survey heatmaps, Android CSV imports and session comparisons; see [signal surveys](docs/SIGNAL-SURVEYS.md).
 - Optional Weather Underground display, configured with your own station and key.
 - Android Bluetooth survey companion source. Automatic traceroutes start after you explicitly enable surveying, with one outstanding request, 30-second minimum spacing and a 30-second timeout.
 - Native iOS dashboard-and-controls source, with private HTTPS connection setup and explicit sign-out. Bluetooth surveying remains Android-only.
@@ -59,7 +62,7 @@ cd meshcrap
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python meshcrap.py setup
+python meshcrap.py setup-web
 python meshcrap.py serve
 ```
 
@@ -232,6 +235,13 @@ The survey companion now uses the application ID `org.meshcrap.survey`. It insta
 The dashboard uses Waitress with one process and four request threads. Reinstall requirements when updating; the existing `serve` command and service files stay the same. HTTPS forwarding is recognized only by the existing loopback/exact-host middleware, never arbitrary forwarded headers.
 
 Chart.js 4.5.1, Leaflet 1.9.4 and the interface fonts are bundled with licenses and checksums. Only map tiles and explicitly configured integrations need external services. Health checks share a result for at most five seconds per process; the original check timestamp remains visible on hover. Mobile controls, weather and detailed health refresh only while displayed, immediately refreshing when reopened. The radio collector, packet retention and survey request cadence are unchanged.
+
+Existing databases can add the optional covering report indexes with the rendered
+`dashboard/read_indexes.py` maintenance tool. Pause collection first, pass the
+existing database path and `--backup` with a new backup filename, then resume
+collection afterward. The tool verifies a consistent backup before installing
+indexes transactionally; it preserves all packet history and rejects conflicting
+index definitions. Dashboard reads remain compatible without these optional indexes.
 
 ## iPhone and Raspberry Pi options
 

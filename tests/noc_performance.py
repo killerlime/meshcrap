@@ -223,5 +223,18 @@ class NocCandidateTests(unittest.TestCase):
         self.assertEqual(result['records']['newest']['node'],'Synthetic 2')
 
 
+    def test_covering_evidence_index_preserves_installed_fallbacks(self):
+        self.populate()
+        namespace={}
+        exec(rendered(REPO/'source/dashboard/rf_evidence.py'),namespace)
+        predicate="observation_type='LIVE' AND packet_id IS NOT NULL AND hops_used >= 0 AND rx_snr IS NOT NULL AND "+namespace['rf_sql']('p').replace('p.','')
+        sql='CREATE INDEX idx_packets_distance_evidence ON packets(row_id,from_num,from_id,packet_id,collector_time,rx_time,latitude,longitude,rx_snr,rx_rssi,hops_used) WHERE '+predicate
+        self.writer.execute(sql)
+        result,records=self.compare()
+        evidence=next(r for r in records if r.get('run')=='candidate' and r.get('label')=='furthest_evidence')
+        self.assertIn('idx_packets_distance_evidence',' '.join(evidence['plan']))
+        self.assertTrue(any(r['location_source']=='installed' for r in result['furthest_reached_history']))
+
+
 if __name__ == '__main__':
     unittest.main()

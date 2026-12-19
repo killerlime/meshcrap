@@ -8,14 +8,23 @@ LOCAL_NODE_NUM = @@RECEIVER_NUM@@
 def summarize_nodes(conn, start, filt='1=1', params=(), now=None, node_num=None):
     now = now or datetime.now(timezone.utc)
     selection = ' AND p.from_num=?' if node_num is not None else ''
+    predicate = rf_sql('p').replace('p.','')
+    expected = 'CREATE INDEX idx_packets_node_statistics ON packets(collector_time,from_num,from_id,rx_snr,rx_rssi,hops_used,latitude,longitude,CASE WHEN '+predicate+" THEN 1 ELSE 0 END) WHERE COALESCE(observation_type,'LIVE')='LIVE' AND from_num IS NOT NULL"
+    actual = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_packets_node_statistics'").fetchone()
+    normalize = lambda text:' '.join(text.strip().rstrip(';').split())
+    hint = ' INDEXED BY idx_packets_node_statistics' if node_num is None and actual and normalize(actual['sql'])==normalize(expected) else ''
     rows = conn.execute(f"""
         WITH observations AS (
-            SELECT p.*,
+            SELECT p.from_num,p.from_id,p.rx_snr,p.rx_rssi,p.hops_used,
+              p.collector_time,p.latitude,p.longitude,
               CASE WHEN {rf_sql('p')} THEN 1 ELSE 0 END AS is_rf
-            FROM packets p
+            FROM packets p{hint}
             WHERE p.collector_time >= ? AND ({filt}){selection}
               AND COALESCE(p.observation_type,'LIVE')='LIVE'
               AND p.from_num IS NOT NULL
+            -- Keep this as a coroutine so JSON eligibility is evaluated once
+            -- per receipt, rather than once for every aggregate expression.
+            LIMIT -1 OFFSET 0
         ), totals AS (
             SELECT from_num, MAX(from_id) from_id, COUNT(*) packets,
               SUM(is_rf) rf_packets,

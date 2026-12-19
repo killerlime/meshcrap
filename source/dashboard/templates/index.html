@@ -1036,7 +1036,7 @@ tbody tr:hover .node-distance {
 .western-banner small {display:block;margin-top:5px;font-size:11px;letter-spacing:.16em;}
 #dashboard-panel-map.western-theme .western-banner {display:block;}
 .node-flyout-badge{display:flex;justify-content:center;align-items:center;margin:0 0 8px}.node-flyout-badge svg{display:block;width:84px;height:84px;flex:none}#telemetryNodeName .node-flyout-badge{display:inline-flex;vertical-align:middle;margin:0 12px 0 0}
-</style><script src="/static/western-icons.js?v=flyout-2"></script><link rel="stylesheet" href="/static/coverage-area-nav.css?v=map-20261004"><link rel="stylesheet" href="/static/role-compare.css?v=1"><link rel="stylesheet" href="/static/refresh-controls.css?v=simple-2"><script src="/static/refresh-controls.js?v=refresh-20261121"></script><script src="/static/appearance.js?v=20261124-1"></script><link rel="stylesheet" href="/static/appearance.css?v=modes-1"><link id="radio-bench-style" rel="stylesheet" href="/static/radio-bench.css?v=20261124-1"></head>
+</style><script src="/static/western-icons.js?v=flyout-2"></script><link rel="stylesheet" href="/static/coverage-area-nav.css?v=map-20261004"><link rel="stylesheet" href="/static/refresh-controls.css?v=simple-2"><script src="/static/refresh-controls.js?v=nodeinfo-20261214"></script><script src="/static/appearance.js?v=20261124-1"></script><link rel="stylesheet" href="/static/appearance.css?v=modes-1"><link id="radio-bench-style" rel="stylesheet" href="/static/radio-bench.css?v=20261124-1"><link rel="stylesheet" href="/static/feature-highlights.css?v=cleanup-20261219"><script src="/static/packet-details.js?v=20261212-1"></script></head>
 
 <body class="radio-bench-page rb-dashboard">
 
@@ -2690,7 +2690,8 @@ async function loadSummary(options={}) {
     const panel = ['overview','nodes'].find(dashboardPanelVisible);
     if (!panel) return false;
     const current = () => requestedHours === hours && dashboardPanelVisible(panel);
-    const d = await DashboardReads.json(`/api/summary?hours=${requestedHours}`);
+    const revision=Number.isSafeInteger(options.nodeInfoRevision)?`&node_info_revision=${options.nodeInfoRevision}`:'';
+    const d = await DashboardReads.json(`/api/summary?hours=${requestedHours}${revision}`);
     if (!current() || !await RFRefresh.ready({immediate:()=>!!options.immediate,visible:current}) || !current()) return false;
 
     document.getElementById(
@@ -2709,6 +2710,7 @@ async function loadSummary(options={}) {
         age(d.last_remote_packet);
 
     nodeRows = d.nodes.map(n => {
+        window.NodeInfoLive?.decorateNode(n);
         n.node_type = nodeType(n);
         n.rf_quality = rfQuality(n.avg_snr);
 
@@ -2771,6 +2773,7 @@ function renderDetail(d) {
 
     const s = d.stats || {};
     const n = d.node || {};
+    window.NodeInfoLive?.decorateNode(n);
 
     document.getElementById(
         "detailname"
@@ -3282,6 +3285,7 @@ function renderTelemetry(d) {
     batteryTrendChart = null;
 
     const n = d.node || {};
+    window.NodeInfoLive?.rememberDetails(n);
     const t = d.telemetry;
     const rf = d.rf;
 
@@ -3841,11 +3845,20 @@ function renderSurveyRoute(s,force=false) {
     if(status)status.textContent=s?`Survey ${s.survey_id} · ${new Date(s.started_at).toLocaleString()}${enabled?'':' · hidden'}`:'Choose a recorded trip in Survey';
     if(!enabled||!s){if(surveyRouteLayer)surveyRouteLayer.remove();surveyRouteLayer=null;surveyRouteSignature='';return;}
     if (!meshMap || (!force&&(mapInteracting || mapPopupOpen || mapNodeHoverOpen))) return;
-    const routes=s?.routes||[], signature=JSON.stringify([s?.survey_id,routes,s?.phone?.evidence]);
+    const routes=s?.routes||[], cells=s?.phone?.coverage_cells||[], signature=JSON.stringify([s?.survey_id,routes,cells,s?.phone?.evidence]);
     if (signature===surveyRouteSignature) return;
     surveyRouteSignature=signature;
     if (surveyRouteLayer) surveyRouteLayer.remove();
     surveyRouteLayer=L.layerGroup();
+    // Noninteractive cells sit below node markers and never intercept node clicks.
+    if(!meshMap.getPane('surveyReceptionCells')){meshMap.createPane('surveyReceptionCells');meshMap.getPane('surveyReceptionCells').style.zIndex='360';meshMap.getPane('surveyReceptionCells').style.pointerEvents='none';}
+    cells.forEach(cell=>{
+        const pieces=cell.display_bounds?.length?cell.display_bounds:[cell.bounds];
+        pieces.forEach(bounds=>{
+            if(!Array.isArray(bounds)||bounds.length!==2||!bounds.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))return;
+            L.rectangle(bounds,{pane:'surveyReceptionCells',color:'#55df91',weight:2,fillColor:'#55df91',fillOpacity:.16,interactive:false}).addTo(surveyRouteLayer);
+        });
+    });
     const colors=["#60d5ff","#ffad66","#ed92ff","#fff17a"];
     routes.forEach((route,i)=>{
         const color=colors[i%colors.length];
@@ -3855,10 +3868,13 @@ function renderSurveyRoute(s,force=false) {
         const last=route.segments?.at(-1)?.at(-1);
         if(last) L.circleMarker(last,{radius:7,color,weight:3,fillOpacity:.15,interactive:false}).addTo(surveyRouteLayer);
     });
-    (s?.phone?.evidence||[]).forEach(point=>{
-        const style={reply:['#55df91','Reply received · may include relays'],heard:['#60bfff','Packet heard · reception only'],no_reply:['#ffbf69','No reply · inconclusive'],other:['#b8b8b8','Incomplete or local error']}[point.kind]||['#b8b8b8','Observation'];
-        L.circleMarker([point.lat,point.lon],{radius:5,color:style[0],fillColor:style[0],fillOpacity:.75,weight:1})
-            .bindTooltip(esc(style[1]+' · slot '+point.channel+' · '+new Date(point.time*1000).toLocaleString())).addTo(surveyRouteLayer);
+    (s?.phone?.evidence||[]).slice().sort((a,b)=>Number(a.kind==='heard'||a.kind==='reply')-Number(b.kind==='heard'||b.kind==='reply')).forEach(point=>{
+        const style={reply:['#8ebaa0','Historical traceroute reply · may include relays'],heard:['#55df91','RF received'],no_reply:['#ffbf69','No reply · inconclusive'],other:['#b8b8b8','Incomplete or local error']}[point.kind]||['#b8b8b8','Observation'];
+        const channel=point.channel_kind==='hash'||point.channel_is_hash===true?'channel hash '+point.channel:'slot '+point.channel;
+        const excluded=point.cell_excluded_reason==='before_session'?' · saved reception predates this outing; not used to validate cells':'';
+        const location=point.location_quality==='approximate'?' · approximate location (fix '+Math.round(point.fix_age_seconds||0)+'s old; '+(point.accuracy_m==null?'accuracy unknown':'±'+Math.round(point.accuracy_m)+' m')+')':point.cell_ambiguous?' · near a cell boundary; no cell credited':'';
+        L.circleMarker([point.lat,point.lon],{radius:5,color:style[0],fillColor:style[0],fillOpacity:point.location_quality==='approximate'?.08:.75,weight:point.location_quality==='approximate'?2:1,dashArray:point.location_quality==='approximate'?'3 3':undefined})
+            .bindTooltip(esc(style[1]+(point.encrypted===true?' · encrypted packet':'')+excluded+location+' · '+channel+' · '+new Date(point.time*1000).toLocaleString())).addTo(surveyRouteLayer);
     });
     surveyRouteLayer.addTo(meshMap);
 }
@@ -3870,6 +3886,7 @@ window.addEventListener('dashboard:map-layers',()=>{
 function viewSurveyOnMap(s) {
     const points=(s?.routes||[]).flatMap(route=>(route.segments||[]).flat());
     for(const p of s?.phone?.evidence||[])if(Number.isFinite(p.lat)&&Number.isFinite(p.lon))points.push([p.lat,p.lon]);
+    for(const cell of s?.phone?.coverage_cells||[])for(const p of cell.bounds||[])if(Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))points.push(p);
     if(!points.length)return;
     document.getElementById('dashboard-tab-map')?.click();
     if(!meshMap)initMap();
@@ -3903,9 +3920,11 @@ function renderSurvey(d) {
     if(!s)return;
     const metrics=s.phone?.metrics;
     const cards=[['Survey',s.active?'Recording':'Completed'],['Travelling node',(s.probe_nodes||[]).join(', ')||'Waiting'],
-        ['Replies / requests',`${s.phone?.successes||0} / ${s.phone?.trace_count||0}`],
-        ['Destinations tested',metrics?.destinations??'—'],['Packets heard',metrics?.received_packets??'—'],['Nodes heard',metrics?.heard_nodes??'—'],
+        ['Packets heard',metrics?.received_packets??0],['Nodes heard',metrics?.heard_nodes??0],['Reception cells',metrics?.validated_cells??0],
         ['Precise GPS fixes',metrics?.precise_fixes??s.gps_samples??0],['Estimated tracked distance',Number(s.distance_miles||0).toFixed(1)+' mi']];
+    if(metrics?.relayed_receptions!=null)cards.push(['Relayed packets',metrics.relayed_receptions]);
+    if(metrics?.direct_receptions!=null)cards.push(['Direct from sender',metrics.direct_receptions]);
+    if(metrics?.unknown_hops_receptions)cards.push(['Relay path unknown',metrics.unknown_hops_receptions]);
     const traceRows=(s.phone?.traces||[]).map(t=>{
         const node=id=>Number(id)===4294967295?'Unknown relay (!ffffffff)':(s.phone?.names?.[id]||'!'+Number(id).toString(16).padStart(8,'0'));
         const path=(ids)=>ids.map(node).join(' → ');
@@ -3913,12 +3932,12 @@ function renderSurvey(d) {
         return `<tr><td>${esc(node(t.source))} → ${esc(node(t.destination))}</td><td>${esc(t.status.replaceAll('_',' '))}</td><td>${Number(t.channel)}</td><td title="${esc(new Date(t.time*1000).toISOString())}">${esc(new Date(t.time*1000).toLocaleString())}</td><td>${route?esc(path([t.source,...route,t.destination])):'—'}${back?'<br>Return: '+esc(path([t.destination,...back,t.source])):''}</td></tr>`;
     }).join('');
     live.innerHTML=cards.map(([label,value])=>`<div class="noc-record"><div class="muted">${esc(label)}</div><div class="value">${esc(String(value))}</div></div>`).join('')+
-        `<div class="muted" style="grid-column:1/-1">${esc(metrics?.note||s.contribution_note||'')}<br>Green: reply · blue: heard · amber: no reply. Tracks alone do not prove coverage.<br>${metrics?esc(`${metrics.approximate_fixes} approximate fixes; ${metrics.recording_gaps} recording gaps; ${metrics.no_reply} timeouts; ${metrics.incomplete} incomplete requests. ${metrics.small_sample?'Few tests: results are limited.':''} ${!metrics.received_packets?'Passive receptions require the updated companion; older trips cannot be backfilled.':''}`):''}<br>Phone survey: ${esc(s.traceroute_status||'Phone not connected')}. ${Number(s.phone?.successes||0)} successful routes from ${Number(s.phone?.trace_count||0)} recorded requests. GPS tracks do not prove coverage.</div>`+
+        `<div class="muted" style="grid-column:1/-1">Green cells record RF reception with a fresh, accurate travelling fix. Hollow points have approximate locations; tracks alone do not validate cells. Reception may involve relays and does not prove two-way delivery.<br>${metrics?esc(`${metrics.approximate_covered_receptions||0} receptions with approximate locations · ${metrics.unlocated_receptions||0} without a map location · ${metrics.boundary_ambiguous_receptions||0} near cell boundaries · ${metrics.recording_gaps||0} recording gaps.`):''}<br>Phone survey: ${esc(s.phone_status||s.traceroute_status||'Phone not connected')}.${!metrics?.received_packets?' No saved RF receptions in this trip. Older trips cannot be backfilled.':''}</div>`+
         `<button id="surveyFitRoute" type="button" style="min-height:44px">View trip on map</button>`+
-        (traceRows?`<details style="grid-column:1/-1;min-width:0"><summary>Phone traceroute results</summary><div style="overflow:auto"><table><thead><tr><th>Route</th><th>Outcome</th><th>Channel</th><th>Time</th><th>Observed path</th></tr></thead><tbody>${traceRows}</tbody></table></div><p class="muted">Latest 100 requests shown; totals include all saved records. Unknown relays remain unknown.</p></details>`:'');
+        (traceRows?`<details style="grid-column:1/-1;min-width:0"><summary>Historical traceroute results</summary><div style="overflow:auto"><table><thead><tr><th>Route</th><th>Outcome</th><th>Channel</th><th>Time</th><th>Observed path</th></tr></thead><tbody>${traceRows}</tbody></table></div><p class="muted">Earlier app versions recorded these requests. They do not validate reception cells. Latest 100 shown; unknown relays remain unknown.</p></details>`:'');
     const routePoints=(s.routes||[]).flatMap(route=>(route.segments||[]).flat());
-    const fitRoute=document.getElementById('surveyFitRoute');fitRoute.disabled=!routePoints.length;
-    fitRoute.disabled=!routePoints.length&&!(s.phone?.evidence||[]).length;
+    const fitRoute=document.getElementById('surveyFitRoute');
+    fitRoute.disabled=!routePoints.length&&!(s.phone?.evidence||[]).length&&!(s.phone?.coverage_cells||[]).length;
     fitRoute.onclick=()=>viewSurveyOnMap(s);
 }
 
@@ -3957,7 +3976,7 @@ async function surveyAction(action) {
         action === "start"
         &&
         !confirm(
-            "Start a roaming survey? Record your route and results across all grids and outside them."
+            "Start a roaming survey? Record your route and received mesh traffic across all grids and outside them."
         )
     )
         return;
@@ -4008,7 +4027,7 @@ RFRefresh.every('survey',loadSurvey,5000);
 
 
 function coverageColor(s){return s==="PROVEN"?"#39d98a":s==="MARGINAL"?"#f2c94c":s==="STALE"?"#9b8afb":"#586069";}
-function renderCoverageSummary(d){const e=document.getElementById("coverageSummary"),p=document.getElementById("coverageProgress"),n=document.getElementById("coverageNote");if(!e)return;const c=d.counts||{},x=Number(d.demonstrated_pct||0),t=Number(d.tested_pct||0);e.innerHTML=`<div class="noc-record"><div class="muted">Demonstrated</div><div class="value">${x.toFixed(1)}%</div><div class="muted">90% target</div></div><div class="noc-record"><div class="muted">Tested · last 30 days</div><div class="value">${t.toFixed(1)}%</div><div class="muted">${d.evidence_packets||0} current observations</div></div><div class="noc-record"><div class="muted">Demonstrated cells</div><div class="value">${c.PROVEN||0}</div><div class="muted">cells</div></div><div class="noc-record"><div class="muted">Marginal</div><div class="value">${c.MARGINAL||0}</div><div class="muted">cells</div></div><div class="noc-record"><div class="muted">Stale</div><div class="value">${c.STALE||0}</div><div class="muted">cells · over 30 days</div></div><div class="noc-record"><div class="muted">Untested</div><div class="value">${c.UNTESTED||0}</div><div class="muted">cells</div></div><div class="noc-record"><div class="muted">Remaining</div><div class="value">${Number(d.target_remaining||0).toFixed(1)}</div><div class="muted">percentage points</div></div>`;if(p)p.innerHTML=`<div style="height:16px;border:1px solid #56606a;border-radius:8px;overflow:hidden;position:relative"><div style="height:100%;width:${Math.min(100,x)}%;background:#39d98a"></div><div style="position:absolute;left:90%;top:0;bottom:0;border-left:2px solid #fff"></div></div>`;if(n)n.textContent=`${d.name} - ${d.cell_miles} mi cells - ${d.total_cells} cells - Fixed + mobile evidence · stale after 30 days`;}
+function renderCoverageSummary(d){const e=document.getElementById("coverageSummary"),p=document.getElementById("coverageProgress"),n=document.getElementById("coverageNote");if(!e)return;const c=d.counts||{},x=Number(d.demonstrated_pct||0),t=Number(d.tested_pct||0);e.innerHTML=`<div class="noc-record"><div class="muted">Demonstrated</div><div class="value">${x.toFixed(1)}%</div><div class="muted">90% target</div></div><div class="noc-record"><div class="muted">Tested · last 30 days</div><div class="value">${t.toFixed(1)}%</div><div class="muted">${d.evidence_packets||0} current observations</div></div><div class="noc-record"><div class="muted">Demonstrated cells</div><div class="value">${c.PROVEN||0}</div><div class="muted">cells</div></div><div class="noc-record"><div class="muted">Marginal</div><div class="value">${c.MARGINAL||0}</div><div class="muted">cells</div></div><div class="noc-record"><div class="muted">Stale</div><div class="value">${c.STALE||0}</div><div class="muted">cells · over 30 days</div></div><div class="noc-record"><div class="muted">Untested</div><div class="value">${c.UNTESTED||0}</div><div class="muted">cells</div></div><div class="noc-record"><div class="muted">Remaining</div><div class="value">${Number(d.target_remaining||0).toFixed(1)}</div><div class="muted">percentage points</div></div>`;if(p)p.innerHTML=`<div style="height:16px;border:1px solid #56606a;border-radius:8px;overflow:hidden;position:relative"><div style="height:100%;width:${Math.min(100,x)}%;background:#39d98a"></div><div style="position:absolute;left:90%;top:0;bottom:0;border-left:2px solid #fff"></div></div>`;if(n)n.textContent=`${d.name} - ${d.cell_miles} mi cells - ${d.total_cells} cells - Fixed observations + travelling-radio receptions · stale after 30 days${d.mobile_coverage_status==='unavailable'?' · Phone survey data unavailable; collector coverage shown':''}`;}
 function renderCoverageLayer(force=false){
     if(!meshMap||!coverageData||coverageData.area_id!==coverageArea)return;
     if(!force&&(mapInteracting||mapPopupOpen||mapNodeHoverOpen))return;
@@ -4025,7 +4044,11 @@ function renderCoverageLayer(force=false){
     if(mode==='off')return;
     cells.forEach(c=>{(c.display_bounds||[c.bounds]).forEach(bounds=>{
         const col=coverageColor(c.status),r=L.rectangle(bounds,{pane:'coverageGrid',renderer:coverageRenderer,color:col,weight:c.status==='UNTESTED'?.6:1.2,opacity:c.status==='UNTESTED'?.3:.7,dashArray:c.status==='STALE'?'7 5':null,fillColor:col,fillOpacity:c.status==='UNTESTED'?0:.16,interactive:c.status!=='UNTESTED'});
-        r.bindPopup(`<div class="popup-name">${esc(c.status==='PROVEN'?'Demonstrated':c.status)} coverage cell</div><div>${c.status==='STALE'?'Historical coverage only · no observations in the last 30 days':'Coverage based on the last 30 days'}</div><div><b>Current samples:</b> ${c.current_samples||0}</div><div><b>Older samples:</b> ${c.stale_samples||0}</div><div><b>Nodes:</b> ${(c.nodes||[]).map(esc).join(', ')||'--'}</div><div><b>Avg SNR:</b> ${c.avg_snr==null?'--':fmt(c.avg_snr)+' dB'}</div><div><b>Best SNR:</b> ${c.best_snr==null?'--':fmt(c.best_snr)+' dB'}</div><div><b>Avg hops:</b> ${c.avg_hops==null?'--':fmt(c.avg_hops,2)}</div><div><b>Direct:</b> ${c.direct_pct==null?'--':fmt(c.direct_pct)+'%'}</div><div><b>Last tested:</b> ${c.last_seen?age(c.last_seen):'--'}</div>`);
+        const mobile=Number(c.mobile_current_samples||0)+Number(c.mobile_stale_samples||0)>0||Number(c.mobile_receptions||0)>0;
+        const distinct=value=>Array.isArray(value)?value.length:Number(value||0);
+        const mobileDetails=mobile?`<div><b>Travelling radio receptions</b></div><div>Current: ${Number(c.mobile_current_samples||0)} · older: ${Number(c.mobile_stale_samples||0)}</div><div>Senders: ${distinct(c.mobile_senders)} · travelling radios: ${distinct(c.mobile_receivers)}</div><div>Avg received RSSI: ${c.mobile_avg_rssi==null?'--':fmt(c.mobile_avg_rssi)+' dBm'} · SNR: ${c.mobile_avg_snr==null?'--':fmt(c.mobile_avg_snr)+' dB'}</div><div>Last received: ${c.mobile_last_seen?age(c.mobile_last_seen):'--'}</div><div>RF was heard at an observed location in this cell, possibly via relays. This does not prove coverage throughout the cell or two-way delivery.</div>`:'';
+        const collectorDetails=c.mobile_only?'':`<div><b>Collector radio observations</b></div><div>Current: ${c.hq_current_samples??c.current_samples??0} · older: ${c.hq_stale_samples??c.stale_samples??0}</div><div><b>Nodes:</b> ${(c.nodes||[]).map(esc).join(', ')||'--'}</div><div><b>Avg SNR:</b> ${c.avg_snr==null?'--':fmt(c.avg_snr)+' dB'}</div><div><b>Best SNR:</b> ${c.best_snr==null?'--':fmt(c.best_snr)+' dB'}</div><div><b>Avg hops:</b> ${c.avg_hops==null?'--':fmt(c.avg_hops,2)}</div><div><b>Direct:</b> ${c.direct_pct==null?'--':fmt(c.direct_pct)+'%'}</div><div><b>Last observed:</b> ${c.last_seen?age(c.last_seen):'--'}</div>`;
+        r.bindPopup(`<div class="popup-name">${esc(c.status==='PROVEN'?'Demonstrated':c.status)} coverage cell</div><div>${c.status==='STALE'?'Historical coverage only · no observations in the last 30 days':'Coverage based on the last 30 days'}</div>${mobileDetails}${collectorDetails}`);
         r.addTo(coverageLayer);
     });});
     coverageLayer.addTo(meshMap);
@@ -4094,6 +4117,7 @@ async function loadMap() {
     if(mapInteracting||(mapPopupOpen||mapNodeHoverOpen)&&filterValue()===lastMapFilter)return false;
     try{
         const nodes=scopeValue()==='none'?[]:await cachedMapResponse('/api/map',30000);
+        nodes.forEach(n=>window.NodeInfoLive?.decorateNode(n));
         if(document.hidden||!visible()||mapInteracting||(mapPopupOpen||mapNodeHoverOpen)&&filterValue()===lastMapFilter)return false;
         if(!Array.isArray(nodes))throw Error('Invalid map data');
         const scope=scopeValue(),query=queryValue();
@@ -4476,8 +4500,9 @@ window.addEventListener('offline',()=>{
 <script src="/static/lna-controls.js?v=hq-1"></script>
 <script src="/static/msp-ingestors.js?v=hq-1"></script>
 <script src="/static/msp-heard-by.js?v=hq-1"></script>
-<script src="/static/node-flyout.js?v=hq-1"></script>
-<script src="/static/secondary-tab.js?v=receiver-2"></script><script src="/static/ask-questions.js?v=hq-1"></script><script src="/static/insights.js?v=retire-pages-20261121"></script><script src="/static/utilities.js?v=hq-1"></script><script src="/static/console-ui.js?v=graphs-1"></script><script src="/static/lcd-control.js?v=refresh-20261121"></script><script src="/static/lna-noise.js?v=hq-1"></script>
+<script src="/static/node-flyout.js?v=cleanup-20261219"></script>
+<script src="/static/node-info-live.js?v=20261214-1"></script>
+<script src="/static/secondary-tab.js?v=receiver-2"></script><script src="/static/ask-questions.js?v=hq-1"></script><script src="/static/insights.js?v=cleanup-20261219"></script><script src="/static/utilities.js?v=hq-1"></script><script src="/static/console-ui.js?v=graphs-1"></script><script src="/static/lcd-control.js?v=refresh-20261121"></script><script src="/static/lna-noise.js?v=hq-1"></script>
 <script src="/static/receiver-comparison-nav.js?v=retire-pages-20261121"></script>
 <script src="/static/lna-layout.js?v=hq-1"></script>
 
@@ -4489,7 +4514,7 @@ window.addEventListener('offline',()=>{
 </style><script src="/static/map-node-hover.js?v=1"></script>
 <script src="/static/snow-day.js?v=1"></script>
 <script src="/static/coverage-area-nav.js?v=map-20261004"></script>
-<script src="/static/role-model.js?v=1"></script><script src="/static/role-compare.js?v=2"></script><script src="/static/receiver-diagnostics.js?v=1"></script><!-- RF overview refinement -->
+<script src="/static/receiver-diagnostics.js?v=1"></script><!-- RF overview refinement -->
 <link rel="stylesheet" href="/static/overview-focus.css?v=menu-links-20261121b">
 <script src="/static/graph-math.js?v=nodes-2"></script>
 <script src="/static/graphs.js?v=filters-2"></script>
@@ -4498,6 +4523,8 @@ window.addEventListener('offline',()=>{
 <script src="/static/node-map.js?v=controls-3"></script>
 <link rel="stylesheet" href="/static/mesh-explorer.css?v=1"><script src="/static/mesh-explorer.js?v=2"></script>
 <link rel="stylesheet" href="/static/rf-sniffer.css?v=1"><script src="/static/rf-sniffer.js?v=1"></script>
-<script src="/static/overview-focus.js?v=retire-pages-20261121"></script>
-</body>
+<link rel="stylesheet" href="/static/receiver-performance.css?v=20261204-1">
+<script src="/static/receiver-performance.js?v=20261214-role-tracking1"></script>
+<script src="/static/overview-focus.js?v=cleanup-20261219"></script>
+<script src="/static/signal-surveys.js?v=cleanup-20261219"></script></body>
 </html>

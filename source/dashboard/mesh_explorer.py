@@ -65,11 +65,28 @@ def read(database, sql, args=()):
         return [dict(x) for x in c.execute(sql, args)]
 
 
-def window_rows(database, hours, ports=None, limit=12000):
+def time_index_hint(database):
+    # ORDER BY row_id can tempt SQLite into scanning the entire packet table.
+    # Force only verified, non-partial timestamp indexes for the bounded ID pass.
+    indexes=read(database,"SELECT name FROM pragma_index_list('packets') WHERE partial=0")
+    for name,columns in [('idx_packets_time_header',['collector_time','from_num','observation_type','transport']),('idx_packets_collector_time',['collector_time'])]:
+        if any(row['name']==name for row in indexes):
+            actual=read(database,'SELECT name FROM pragma_index_info(?) ORDER BY seqno',(name,))
+            if [row['name'] for row in actual]==columns:return ' INDEXED BY '+name
+    return ''
+
+
+def window_rows(database, hours, ports=None, limit=12000, receiver=None):
     cutoff = (datetime.now(UTC)-timedelta(hours=hours)).isoformat()
     clause = ' AND portnum IN ('+','.join('?' for _ in ports)+')' if ports else ''
-    rows = read(database, 'SELECT * FROM packets WHERE collector_time>=?'+clause+
-                ' ORDER BY row_id DESC LIMIT ?', (cutoff, *(ports or ()), limit+1))
+    args = [cutoff, *(ports or ())]
+    if receiver:
+        # Self-telemetry and startup caches cannot create remote RF edges/routes.
+        # Exclude them before loading large JSON or consuming the evidence limit.
+        clause += " AND from_num IS NOT NULL AND from_num!=? AND observation_type='LIVE' AND COALESCE(transport,'') NOT IN ('TRANSPORT_MQTT','TRANSPORT_INTERNAL')"
+        args.append(int(receiver[1:],16))
+    rows = read(database, 'SELECT * FROM packets WHERE row_id IN (SELECT row_id FROM packets'+time_index_hint(database)+' WHERE collector_time>=?'+clause+
+                ' ORDER BY row_id DESC LIMIT ?) ORDER BY row_id DESC', (*args, limit+1))
     return rows[:limit], len(rows) > limit
 
 
@@ -207,10 +224,12 @@ def register_explorer(app, database, receiver, start_worker=True):
     cache = {}; lock = threading.Lock()
     @app.after_request
     def explorer_invalidate_after_purge(response):
+        nonlocal generation
         if request.endpoint == 'remove' and response.status_code < 400:
-            with lock:cache.clear()
+            with lock:cache.clear();generation+=1
         return response
     def hours():return max(1,min(720,int(request.args.get('hours',24))))
+    generation=0
     def respond(name, fn):
         # Normalize only the meaningful arguments; arbitrary query strings cannot
         # retain multiple parsed copies of a large local geography pack.
@@ -220,12 +239,15 @@ def register_explorer(app, database, receiver, start_worker=True):
             key=(name,tuple((k,str(hours()) if k=='hours' else str(max(1,min(3650,int(request.args.get('days',90))))) if k=='days' else request.args.get(k,'')) for k in keys))
             with lock:
                 cached=cache.get(key)
-                if cached and time.monotonic()-cached[0]<30:body,etag=cached[1:]
-                else:
-                    body=fn();etag='"'+hashlib.sha256(json.dumps(body,sort_keys=True).encode()).hexdigest()+'"'
-                    if len(cache)>=32:cache.pop(next(iter(cache)))
-                    cache[key]=(time.monotonic(),body,etag)
-            response=app.response_class(status=304) if request.headers.get('If-None-Match')==etag else jsonify(body)
+                observed=generation
+            if cached and time.monotonic()-cached[0]<30:body,etag=cached[1:]
+            else:
+                body=fn();etag='"'+hashlib.sha256(json.dumps(body,sort_keys=True).encode()).hexdigest()+'"'
+                with lock:
+                    if observed==generation:
+                        if len(cache)>=32:cache.pop(next(iter(cache)))
+                        cache[key]=(time.monotonic(),body,etag)
+            response=app.response_class(status=304) if request.if_none_match.contains_weak(etag.strip(chr(34))) else jsonify(body)
             response.headers.update({'ETag':etag,'Cache-Control':'private, no-cache'})
             return response
         except (ValueError,TypeError):return jsonify(error='Invalid selection'),400
@@ -236,7 +258,7 @@ def register_explorer(app, database, receiver, start_worker=True):
     @app.get('/api/explorer/topology')
     def explorer_topology():
         def build():
-            rows,truncated=window_rows(database,hours())
+            rows,truncated=window_rows(database,hours(),receiver=receiver)
             out=topology(rows,read(database,'SELECT node_num,long_name FROM nodes LIMIT 5000'),receiver)
             out.update(truncated=truncated,hours=hours(),receiver=receiver)
             return out
@@ -244,7 +266,7 @@ def register_explorer(app, database, receiver, start_worker=True):
     @app.get('/api/explorer/routes')
     def explorer_routes():
         def build():
-            h=hours();rows,truncated=window_rows(database,h*2,('TRACEROUTE_APP',),1000)
+            h=hours();rows,truncated=window_rows(database,h*2,('TRACEROUTE_APP',),1000,receiver=receiver)
             boundary=time.time()-h*3600;groups={}
             for row in rows:
                 if not rf(row,receiver):continue
@@ -263,7 +285,7 @@ def register_explorer(app, database, receiver, start_worker=True):
             if not field or not 1<=len(ids)<=6 or any(not node_id(int(n[1:],16)) or len(n)!=9 or not n.startswith('!') for n in ids):raise ValueError()
             h=hours();start=time.time()-h*3600;step=max(60,int(h*3600/360));result=[]
             for ident in ids:
-                rows=read(database,'SELECT * FROM packets WHERE from_num=? AND collector_time>=? ORDER BY row_id DESC LIMIT 6001',(int(ident[1:],16),datetime.fromtimestamp(start,UTC).isoformat()))
+                rows=read(database,'SELECT * FROM packets WHERE row_id IN (SELECT row_id FROM packets WHERE from_num=? AND collector_time>=? ORDER BY row_id DESC LIMIT 6001) ORDER BY row_id DESC',(int(ident[1:],16),datetime.fromtimestamp(start,UTC).isoformat()))
                 buckets=defaultdict(list)
                 for row in rows[:6000]:
                     p=packet(row)

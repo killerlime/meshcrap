@@ -122,6 +122,15 @@ def load_config(path):
 
 def render(config,data):
     runtime = data/'.runtime'
+    # Remove retired feature code on upgrades, without touching data or other
+    # runtime files. These exact paths belonged only to the removed comparison
+    # page and release announcement.
+    for name in ('dashboard/role_compare.py','dashboard/static/role-compare.js',
+                 'dashboard/static/role-compare.css','dashboard/static/role-model.js',
+                 'dashboard/static/feature-highlights.js'):
+        retired=runtime/name
+        if not (ROOT/'source'/name).exists() and (retired.is_file() or retired.is_symlink()):
+            retired.unlink()
     tokens={key.upper():repr(value) if isinstance(value,(bool,int,float,list,dict)) else str(value) for key,value in config.items()}
     tokens.update(SECONDARY_RADIO_HOST_PY=repr(config['secondary_radio_host']),SECONDARY_LABEL_PY=repr(config['secondary_label']),SECONDARY_RECEIVER_NUM=str(int(config['secondary_receiver_id'][1:],16)),
         RF_SNIFFER_URL_PY=repr(config['rf_sniffer_url']),APP_TITLE_HTML=html.escape(config['app_title']).replace('{','&#123;').replace('}','&#125;'),DATA_DIR=data.as_posix(),RECEIVER_NUM=str(int(config['receiver_id'][1:],16)),
@@ -183,8 +192,16 @@ def _initialize(config,data):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default=str(ROOT/'config.json'))
-    parser.add_argument('command',choices=('setup','sniffer-setup','receiver-setup','init','serve','collect','collect-secondary','check','feed'))
+    parser.add_argument('--setup-bind',choices=('127.0.0.1','::1','0.0.0.0','::'),default='127.0.0.1',help='First-run wizard listener; remote bindings use a fresh TLS certificate')
+    parser.add_argument('--setup-port',type=int,default=8787)
+    parser.add_argument('command',choices=('setup','setup-web','sniffer-setup','receiver-setup','init','serve','collect','collect-secondary','check','feed'))
     args=parser.parse_args()
+    if args.command=='setup-web':
+        from setup_web import run
+        if run(args.config,json.loads((ROOT/'config.example.json').read_text()),load_config,bind=args.setup_bind,port=args.setup_port):
+            config,data=load_config(args.config);initialize(config,data)
+            print('Ready. Start the dashboard with the serve command; start collection separately when ready.')
+        return
     if args.command=='sniffer-setup':
         from setup_wizard import configure_sniffer
         configure_sniffer(args.config,json.loads((ROOT/'config.example.json').read_text()),load_config)
