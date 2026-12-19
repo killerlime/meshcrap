@@ -3,6 +3,7 @@ import hashlib,json
 from pathlib import Path
 root=Path(__file__).resolve().parents[1];vendor=root/'source/dashboard/static/vendor'
 manifest=json.loads((vendor/'manifest.json').read_text())
+assert hashlib.sha256((root/'licenses/pyserial-3.5-LICENSE.txt').read_bytes()).hexdigest()=='f91cb9813de6a5b142b8f7f2dede630b5134160aedaeaf55f4d6a7e2593ca3f3'
 for name,entry in manifest.items():
     assert entry['source'].startswith('https://'),name
     assert hashlib.sha256((vendor/name).read_bytes()).hexdigest()==entry['sha256'],name

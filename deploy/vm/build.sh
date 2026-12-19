@@ -18,6 +18,8 @@ export LIBGUESTFS_BACKEND=direct
 virt-resize --expand /dev/sda1 "$work/$base" "$work/appliance.qcow2"
 virt-customize --network -a "$work/appliance.qcow2" --hostname meshcrap --upload "$work/meshcrap-source.tar.gz:/tmp/meshcrap-source.tar.gz" --run deploy/vm/customize.sh
 python3 deploy/vm/audit_image.py "$work/appliance.qcow2" dist/vm/PRIVACY-AUDIT.json
+virt-cat -a "$work/appliance.qcow2" /opt/meshcrap/third-party/inventory.json > dist/vm/PYTHON-DEPENDENCIES.json
+virt-cat -a "$work/appliance.qcow2" /opt/meshcrap/BUILD-OS-PACKAGES.txt > dist/vm/OS-PACKAGES.txt
 virt-sparsify --in-place "$work/appliance.qcow2"
 for format in $formats; do
   case "$format" in
@@ -29,4 +31,4 @@ done
 MESHCRAP_VM_FORMATS="$formats" bash deploy/vm/verify.sh "$work"
 cp deploy/vm/README.md dist/vm/
 printf 'Source commit: %s\nBase: %s/%s\nBase SHA512: %s\nFormats: %s\nVerified: QEMU BIOS boot and application checks for the listed formats; native hypervisor imports not verified\n' "$(git -c safe.directory="$PWD" rev-parse HEAD)" "$origin" "$base" "$(sha512sum "$work/$base" | cut -d' ' -f1)" "$formats" > dist/vm/BUILD.txt
-(cd dist/vm; find . -maxdepth 1 -type f \( -name '*.qcow2' -o -name '*.vhdx' -o -name '*.vmdk' -o -name '*.ova' -o -name '*.ovf' -o -name '*AUDIT.json' -o -name 'BUILD.txt' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+(cd dist/vm; find . -maxdepth 1 -type f \( -name '*.qcow2' -o -name '*.vhdx' -o -name '*.vmdk' -o -name '*.ova' -o -name '*.ovf' -o -name '*AUDIT.json' -o -name '*DEPENDENCIES.json' -o -name 'OS-PACKAGES.txt' -o -name 'BUILD.txt' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
