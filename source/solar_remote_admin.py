@@ -145,7 +145,10 @@ def _editable_paths(fields, prefix=''):
     return result
 
 
-class SolarRemoteAdmin:
+from remote_contacts import RemoteContactSupport
+
+
+class SolarRemoteAdmin(RemoteContactSupport):
     def __init__(self, get_interface, base_dir, config, log=None, clock=time.time, admission=None):
         self.get_interface = get_interface
         self.base = Path(base_dir)
@@ -311,6 +314,7 @@ class SolarRemoteAdmin:
                         target_label=self.config.get('label', 'Remote radio'),
                         receiver_label=self.config.get('gateway_label', 'Collector radio'),
                         connected=connected, connection_error=connection_error, metadata_ready=self.metadata_ready,
+                        contacts=self.contact_candidates(),
                         catalog=self.catalog, reports=reports, snapshots=list(reports.values()), jobs=jobs,
                         pending=any(job['pending'] for job in jobs),
                         retry_after=max(0, math.ceil(SPACING - (self.clock() - last))) if last is not None else 0,
@@ -493,6 +497,8 @@ class SolarRemoteAdmin:
         with self.lock:
             if action in ('solar_state', 'solar_report'):
                 return self.state()
+            if action == 'solar_contact_preview':
+                return self.preview_contact(request)
             if action == 'solar_preview':
                 return self.preview(request)
             if action not in ('solar_read', 'solar_apply', 'solar_operation'):
@@ -501,6 +507,10 @@ class SolarRemoteAdmin:
             if existing:
                 return existing
             iface, key = self._iface()
+            if action == 'solar_apply':
+                contact_preview = self.previews.get(request.get('preview_id'))
+                if contact_preview and contact_preview.get('kind') == 'contact':
+                    return self.apply_contact(request, signature, iface, key, contact_preview)
             if action == 'solar_read':
                 section = request.get('section')
                 if section != 'metadata' and not self.metadata_ready:

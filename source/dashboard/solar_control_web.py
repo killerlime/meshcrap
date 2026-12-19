@@ -16,6 +16,7 @@ ACTIONS = {
     'solar_read': {'action', 'target_id', 'section', 'request_id'},
     'solar_preview': {'action', 'target_id', 'section', 'revision', 'changes'},
     'solar_apply': {'action', 'target_id', 'preview_id', 'request_id'},
+    'solar_contact_preview': {'action', 'target_id', 'node_id'},
     'solar_operation': {'action', 'target_id', 'operation', 'node_id', 'request_id'},
 }
 RF_ACTIONS = {'solar_read', 'solar_apply', 'solar_operation'}
@@ -76,6 +77,8 @@ def _valid(body):
         return False
     action = body['action']
     expected = ACTIONS.get(action)
+    if action == 'solar_contact_preview' and 'contact_url' in body:
+        expected = {'action', 'target_id', 'contact_url'}
     if action == 'solar_operation' and body.get('operation') in TARGET_OPERATIONS:
         expected = {'action', 'target_id', 'operation', 'request_id'}
     if expected is None or set(body) != expected:
@@ -86,6 +89,8 @@ def _valid(body):
         return False
     if 'section' in body and (not isinstance(body['section'], str) or not SECTION.fullmatch(body['section'])):
         return False
+    if action == 'solar_contact_preview':
+        return (isinstance(body['contact_url'], str) and 0 < len(body['contact_url']) <= 4096) if 'contact_url' in body else _node_id(body['node_id'])
     if action == 'solar_select':
         return isinstance(body['key_fingerprint'], str) and bool(re.fullmatch(r'[0-9a-f]{64}', body['key_fingerprint']))
     if action == 'solar_preview':
@@ -144,6 +149,11 @@ def _public_error(value):
         'Hop limit must be an integer from 0 to 7',
         'Transmit power must be an integer from -20 to 30 dBm; radio and regional limits still apply',
     }
+    allowed.update({'This contact is excluded from this installation', 'This contact must first return through fresh RF',
+        'Contact is not in the current receiver cache', 'Choose a contact from the receiver cache',
+        'The contact must differ from the remote target', 'A nonzero 32-byte contact public key is required',
+        'Contact key differs from the current receiver cache', 'Contact review expired; prepare it again',
+        'Contact changed since review; prepare it again', 'The installed library cannot send remote contacts'})
     if value in allowed or re.fullmatch(r'Wait [0-9]{1,3} seconds before another remote request', value):
         return value
     if value.startswith('This field is read-only: '):
@@ -182,6 +192,13 @@ def register_solar_control(app, root=None, dispatch=None):
         if 'target_id' in body and result['data'].get('target_id') != body['target_id']:
             raise ValueError('Unexpected target response')
         data = _redact(result['data'])
+        if body.get('action') == 'solar_targets':
+            # Also neutralize preferences from an already-running collector
+            # until its next normal restart; saved per-radio history stays intact.
+            data['default_target_id'] = None
+            for target in data.get('targets', []):
+                if isinstance(target, dict):
+                    target['default'] = False
         data['controls_enabled'] = bool(app.config.get('RADIO_CONTROLS_ENABLED', False))
         return data
 

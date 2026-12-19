@@ -6,6 +6,9 @@
 !requirements.txt
 !meshcrap.py
 !setup_wizard.py
+!setup_web.py
+!setup-ui/
+!setup-ui/**
 !schema.sql
 !config.example.json
 !LICENSE

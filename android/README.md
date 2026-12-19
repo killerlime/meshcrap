@@ -2,60 +2,67 @@
 
 **CRAP = CuriousityReportingAndPossibilties**
 
-The survey companion brings that curiosity into the field: collect observations, report survey results, and explore your mesh.
+## Passive surveys — 0.8.0-test
 
-Connects directly to a paired configured Meshtastic radio over Bluetooth during a coverage survey. Disconnect the Meshtastic app first. Android 8 or later is required.
+The companion records what your travelling Meshtastic radio hears during an outing. It sends **no traceroutes, discovery probes or test messages**. The radio retains its normal firmware behavior. This is a debug-signed test build for Android 8 or later; real-phone Bluetooth/background and driving verification are still needed.
 
-Open your collector's `/survey-companion` page over private HTTPS for the APK and pairing instructions. Connect the radio, verify its identity and channel, then tap **Start survey** in Android. No area selection is required; recording follows you outside all configured grids. A manual test traceroute is optional; GPS eligibility does not prove reachability.
-
-One request is outstanding at a time, with at least 30 seconds between starts and a 30-second timeout. Nearby destinations require a valid position within the configured age limit. Bluetooth loss pauses requests. Collector connectivity is optional for phone-owned outings; records upload automatically on reconnection. Stop releases Bluetooth. The app uses a three-hop request limit. No radio configuration is written.
-
-Results queue in private storage and upload with a revocable survey-only credential (uploads and survey start/end; no radio administration). Phone routes and traceroutes remain separate from HQ RF measurements; a phone GPS point is not proof of RF coverage. Unknown relay IDs are retained. Timeouts/routing failures permit up to three total attempts, including manual tests; success or the third failure starts an eight-hour cooldown; changing channels pauses requests until you explicitly resume.
-
-This is a debug-signed test build. Build, unit tests and Android lint pass. Real-phone Bluetooth and radio-response testing remains necessary. Do not assume a successful software build establishes hardware compatibility.
-
-## Build
-
-Use Java 17, Android SDK 35 and Gradle 8.9. Set `ANDROID_HOME`, then run `gradle assembleDebug testDebugUnitTest lintDebug` in this directory. The APK appears in `app/build/outputs/apk/debug/`. Dependencies download from the configured official repositories.
-
-Source is GPL-3.0; see LICENSE. Meshtastic protocol definitions under `app/src/main/proto` match [Meshtastic protobufs revision ad0bf31e82886d794334dcc62abb80da862a8ec7](https://github.com/meshtastic/protobufs/tree/ad0bf31e82886d794334dcc62abb80da862a8ec7) byte for byte. Their GPL-3.0 license and Protocol Buffers Java Lite's BSD-3-Clause notice are included in the app's **Licenses and source** screen. No private pairing tokens or radio keys are included.
+Open your collector's `/survey-companion` page over private HTTPS to download the APK and pair once. Install updates over the existing app with the same signing identity to preserve pairing and unsent records. Uninstalling or clearing app storage deletes them. The matching collector must support the passive reception fields before uploading this version.
 
 ## Everyday use
 
-1. Keep the saved pairing. Disconnect Meshtastic from the travelling radio. Network access is optional until uploading.
-2. Open the companion and connect the radio. Slot 0 is used unless you explicitly chose another slot for that radio. An unavailable slot is never silently replaced.
-3. With a current travelling fix, tap **Start survey**. The phone saves a unique outing ID and begins eligible requests, even offline. Manual tests are optional.
-4. **Pause** stops new traceroutes. **End survey** ends a phone outing locally, even offline, while keeping Bluetooth connected for uploads. **Disconnect** releases Bluetooth; it does not delete saved results or end the outing.
+1. Keep your saved collector pairing. Disconnect Meshtastic from the travelling radio and connect it to this companion over Bluetooth.
+2. Tap **Start survey**. It creates a phone-owned outing and starts listening, even without a collector connection or GPS fix.
+3. Drive or walk normally. The app records live RF envelopes on all channels the radio receives, including encrypted payloads. Sender GPS coordinates, distance and last-heard age do not determine eligibility.
+4. **Pause recording** stops new receptions and route samples. **Resume recording** continues the same outing. Reconnects restore the outing but leave recording paused until you explicitly resume.
+5. **End survey** ends the phone outing locally, even offline. **Disconnect** releases Bluetooth without deleting records. Bluetooth can remain connected after ending while uploads finish.
 
-Requests start at least 30 seconds apart and time out after 30 seconds. Late responses remain associated with their original request and position, without immediately retrying the destination. Position samples are saved every 15 seconds while the outing and radio are active, including offline. These are separate timings.
+The screen reports saved receptions and distinct sender IDs. Green data-flow pulses indicate actual saved radio receptions and collector-acknowledged uploads. The existing notification, saved pairing, scroll position, activity log and motion option remain available. No channel settings are written by the app; the channel list is informational.
 
-## Location quality
+## What validates a cell
 
-The travelling fix may be up to 24 hours old. Phone fixes must report accuracy within half a mile (804.672 metres). The app also checks the last-known GPS fix when connecting, applying the same limits; cached timestamps are never rewritten to look current. Older/approximate fixes are explicitly labelled. The fallback is the travelling radio's internal GPS, never its manual/installed position. The actual GPS solution timestamp is preferred when present. A radio fix still has unknown horizontal accuracy in the displayed record.
+A live RF reception is evidence of **hearing the mesh at the receiver's location**. It may have arrived through relays and does not prove a direct link or successful transmission back. GPS samples alone and silence never establish coverage or a dead zone.
 
-Last-heard time does not filter or order candidates. Advertised GPS coordinates may be up to seven days old. Explicitly manual/fixed or unknown-source coordinates do not expire; missing position time is retained as unknown age. Valid coordinates with missing or coarse precision can be tested automatically. Older, unknown-source or coarse coordinates are labelled approximate, and all distances are estimates. Future timestamps, invalid coordinates and malformed source/precision values are rejected. Precision describes coordinate resolution, not guaranteed real-world GPS accuracy. No request is sent to refresh a candidate's coordinates.
+- A cell is validated only with a reception tied to phone GPS within **15 seconds** of radio receive time and **100 m** reported accuracy. GPS uncertainty plus a conservative allowance for travel since the fix must fit inside the cell; ambiguous boundary observations do not paint it.
+- Older/coarse fixes and radio GPS with unknown accuracy stay approximate points. A reception without a usable fix stays in totals as unplaced. Neither paints a precise cell.
+- The app keeps recent original GPS fixes and associates each packet with the nearest suitable fix to its **radio receive timestamp**, rather than the phone's location when Bluetooth delivered it. An accurate contemporaneous phone fix is preferred over radio GPS with unknown accuracy. Fix timestamps are never rewritten.
+- Only envelopes received after recording starts or resumes qualify; packets more than two minutes old, future/unknown receive times, MQTT/UDP transports and the radio's own packets are excluded. Downloading a saved node list never creates reception evidence.
+- Envelope replays are deduplicated durably using outing, travelling radio, sender, packet ID, channel and receive time. The same packet received at a genuinely later time remains a separate observation. Acknowledging an upload does not erase the replay claim.
 
-Each trace retains the travelling fix and the destination's advertised coordinates, source, timestamp, last-heard time and precision at request time. MQTT-delivered packets do not qualify as RF test replies or candidates. A relayed reply does not prove a direct link or coverage along the full phone route.
+Phone GPS positions can be retained up to 24 hours old with reported accuracy within half a mile (804.672 m), but these relaxed limits never make an old/coarse fix precise coverage evidence. The fallback is the travelling radio's internal GPS, never a manually installed position. Phone GPS updates are requested every two seconds (subject to Android and GPS availability) to keep receive-time matching useful while moving. Route samples are still stored every 15 seconds while recording.
 
-## Connection and recovery
+The uploaded reception includes only envelope metadata: receiver/sender IDs, packet/channel, receive time, optional last-hop RSSI/SNR, available travelling fix, encryption status, transport and bounded hop/relay metadata. No message content, private keys or full node database is uploaded. Encrypted packets retain a **channel hash**, which is not presented as a configured channel slot. Unknown signal readings stay null. A short relay byte never uniquely identifies a full relay node.
 
-- **Start survey unavailable:** wait for Bluetooth configuration, a local-prefix radio and an eligible travelling fix. First-time pairing needs HTTPS collector access; each outing does not. Install the matching collector update before uploading these outings.
-- **Collector unavailable:** check phone Internet/private-network access, Tailscale and the configured HTTPS hostname. Pairing remains saved; do not generate a new code just because the network is down.
-- **No automatic candidates:** review the Nearby counts for nodes outside the radius, without coordinates, with expired GPS positions or in cooldown. Try a wider radius when appropriate. Broader discovery does not make old coordinates accurate or guarantee reachability.
-- **Bluetooth lost:** disconnect/reconnect explicitly. Automatic requests remain paused; uncertain sends are not retried automatically. Test real-device reconnection and background behavior before relying on field collection.
-- **Offline:** start, continue and end phone outings without the collector. GPS, receptions and traceroutes queue persistently. Upload resumes automatically when available. Reconnecting after a service/radio restart restores the outing but leaves automatic requests paused until you explicitly resume. Radio and foreground service must remain running to record.
-- **Start/end response lost:** the app refreshes status and does not blindly resend the command. The server deduplicates command IDs and will not let an old end command close a newer session.
-- **Queue rejected:** records are retained. Invalid or conflicting queued records can block later uploads; no automatic deletion or quarantine is implemented in this pass.
+## Offline storage, pairing and recovery
 
-Existing pairing stays encrypted with Android Keystore, app backups remain disabled, and revocation blocks uploads immediately. An offline phone learns about revocation only on reconnection; stopping it remotely cannot guarantee immediate radio silence. The collector permits only survey uploads and start/end operations with this credential. App updates must use the same signing identity to preserve installed data; uninstalling clears app data.
+The phone starts, records and ends its own outings offline. Observation records and route samples queue in app-private SQLite until acknowledged by the collector. Pairing and active outing state remain encrypted with Android Keystore and excluded from backups. A phone-owned outing does not require a per-outing network start command. Existing collector-started outing support and revocation checks remain intact.
 
-The iPhone option includes the HTTPS dashboard added to the Home Screen and native dashboard/control source under [`ios/`](../ios/README.md). Bluetooth surveys are not supported. The native shell has unsigned simulator checks in CI; physical-device testing and signing remain separate requirements. The web app does not queue offline control commands.
+The queue holds 100,000 records and reserves 100 slots for session/end metadata. When nearly full, recording pauses instead of deleting old observations. Idle sync remains every 15 seconds; backlogs upload in batches of ten at 2.5-second intervals with failures backing off to 60 seconds. Upload retries are HTTPS only and do not create RF traffic. Existing queued traceroutes from older app versions still upload as historical records; this version never creates new ones.
+
+- **GPS missing:** receptions still save; enable phone GPS to place future receptions on the map.
+- **Collector offline:** check the private hostname, Internet/Tailscale and saved pairing. Do not regenerate pairing only because the network is unavailable.
+- **Bluetooth lost:** disconnect/reconnect explicitly, then resume recording. Verify your device's screen-off/background behavior before relying on an outing.
+- **Upload rejected:** data remains on the phone. Check collector version, pairing and diagnostics. Invalid/conflicting records are not silently deleted and can block later uploads.
+- **Radio changes/reboots:** recording pauses; reconnect and verify the selected local radio.
+
+Local radio configuration reads and Bluetooth heartbeat messages keep the connection usable; they are not over-air survey probes. The firmware can continue its own normal beacons/relaying. This app cannot guarantee immediate remote revocation while the phone is offline.
+
+## Build and licensing
+
+Use Java 17, Android SDK 35 and Gradle 8.9. Set `ANDROID_HOME`, then run `gradle assembleDebug testDebugUnitTest lintDebug` in this directory. The APK appears in `app/build/outputs/apk/debug/`. Source can be built independently; dependencies download from the configured official repositories.
+
+Source is GPL-3.0; see LICENSE. Meshtastic protocol definitions are under `app/src/main/proto`; their GPL-3.0 license and Protocol Buffers Java Lite's BSD-3-Clause notice are included in the app's **Licenses and source** screen. No private pairing tokens or radio keys are included. Android software checks cannot establish physical-device Bluetooth/background compatibility.
+
+The iPhone option includes the HTTPS dashboard added to the Home Screen and native dashboard/control source under [`ios/`](../ios/README.md). Bluetooth surveys are not supported there.
 
 ## Live verification
 
-The Live activity panel keeps the latest 100 timestamped events in memory, including connection/configuration, collector confirmation, saved request IDs, completed Bluetooth writes, replies/timeouts and upload acknowledgments. A Bluetooth write is explicitly labelled as not yet confirming an RF reply. Scroll back without forced auto-scrolling; Show latest activity returns to the newest entry. Pairing codes, keys, raw packets and exact coordinates are never added to this log. It survives a disconnect while the app process remains alive; it is not exported or a replacement for permanent survey history.
+The activity panel keeps the latest 100 timestamped events in memory, including connection/configuration, recording changes, reception counts and upload acknowledgments. It does not force scrolling. Pairing codes, keys, message payloads and exact coordinates are not added to the log. The log is not a replacement for permanent survey history.
 
-## Packaging review: 0.4.1-test
+## Earlier release notes
+
+The following notes describe older versions. The passive 0.8.0 workflow above supersedes all older traceroute, candidate-selection, retry and cooldown behavior. Older queued results remain readable.
+
+### Packaging review: 0.4.1-test
 
 Version code 5 keeps the existing application ID. Start/end transitions block new requests until collector status is refreshed; Pause during startup cancels automatic resume. The collector lease is measured from the beginning of a sync, so a slow reply cannot extend authorization. Upload acknowledgments can remove only records submitted in that batch. Bluetooth permission loss and foreground-service startup failures are handled without blaming every failure on the pairing code. The phone GPS source now uses the GPS provider only; network-derived positions are not labelled as GPS. Backup is explicitly disabled on both older and newer Android versions.
 

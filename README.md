@@ -12,7 +12,21 @@ This is a portable extraction of a working personal installation. It starts with
 
 **Experimental software, provided as-is.** Coverage and analysis are observational, not guarantees. Do not rely on Meshcrap for emergency communications or safety-critical decisions. Read the [project notice and operational limits](docs/PROJECT-NOTICE.md) and the applicable [licenses](#licensing).
 
-Meshcrap is a community project in active development. Expect rough edges and help make it better: report bugs, test your device, improve the interface and documentation, or send a pull request. Future measurement-quality ideas are in the [RF roadmap](docs/RF-ROADMAP.md); these are planning items, not enabled features. See [CONTRIBUTING.md](CONTRIBUTING.md) for a safe way to get started and the checks to run. VM appliance images and live ISOs are outside the current release scope.
+Meshcrap is a community project in active development. Expect rough edges and help make it better: report bugs, test your device, improve the interface and documentation, or send a pull request. Future measurement-quality ideas are in the [RF roadmap](docs/RF-ROADMAP.md); these are planning items, not enabled features. See [CONTRIBUTING.md](CONTRIBUTING.md) for a safe way to get started and the checks to run. Clean VM appliance builds are documented in [the VM guide](deploy/vm/README.md); live ISOs remain outside the current release scope.
+
+## Download 0.8.0-test
+
+The [0.8.0-test prerelease](https://github.com/killerlime/meshcrap/releases/tag/v0.8.0-test) includes the guided setup wizard and a clean Debian 12 VM appliance.
+
+| Download | Use |
+|---|---|
+| [Source ZIP](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/meshcrap-0.8.0-test-source.zip) | Install on Linux, WSL2 or your own Linux VM. Includes the dashboard, collector, setup wizard and mobile-app source. |
+| [VHDX ZIP](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/meshcrap-amd64-vhdx.zip) | Extract the x86-64 disk and its checksum, then follow [Hyper-V setup](#hyper-v-appliance). |
+| [SHA256SUMS](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/SHA256SUMS) | Verify downloaded release files. The VHDX ZIP also contains a checksum for the extracted disk. |
+
+The release page also contains build provenance, privacy audits, package inventories and [verification results](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/RELEASE-VERIFICATION.json). The source archive and VHDX were built from the same revision. No prebuilt Android APK or signed iOS app is included in this release.
+
+Python 3.11/3.12, Docker, Android and CodeQL checks passed for the release revision. The VHDX passed first-boot, setup and dashboard HTTP checks in a disposable QEMU BIOS/IDE overlay. **Native Hyper-V import remains untested.** See the [appliance guide](deploy/vm/README.md) for the tested scope and first-boot behavior.
 
 ## What is included
 
@@ -25,12 +39,15 @@ Meshcrap is a community project in active development. Expect rough edges and he
 - Optional RF sniffer view and quick setup wizard. The independently operated SDR receiver keeps its process, captures, keys and controls separate; see [setup](docs/RF-SNIFFER.md).
 - Optional second receiver with separate history, shared reception and paired signal comparisons; see [setup and interpretation](docs/RECEIVER-COMPARISON.md).
 - Separate What-if software simulator and optional on-demand terrain profiles; see [models and limits](docs/MESH-SIMULATOR.md).
-- Passive receiver role comparison in Insights, with explicit assumptions and no radio mode changes.
+- Reception Performance comparisons using saved role changes and observations, with no automatic radio mode changes.
+- A private, one-time [browser setup wizard](docs/SETUP-WIZARD.md) for fresh source installs and VM appliances; console setup remains available.
 - Expanded recent-node details and one-time phone pairing with optional 30-day browser trust.
 - Optional authenticated radio controls through the collector's existing connection.
 - Explicit remote PKI administration with redacted reports, previews and readback verification; see [capabilities and setup](docs/REMOTE-ADMIN.md).
+- Remote contact sending with key-fingerprint review, packet-envelope inspectors and clearer request states.
+- Private passive signal-survey heatmaps, Android CSV imports and session comparisons; see [signal surveys](docs/SIGNAL-SURVEYS.md).
 - Optional Weather Underground display, configured with your own station and key.
-- Android Bluetooth survey companion source. Automatic traceroutes start after you explicitly enable surveying, with one outstanding request, 30-second minimum spacing and a 30-second timeout.
+- Android Bluetooth survey companion source. Passive outings record fresh RF receptions without sending traceroutes, discovery probes or test messages; the radio keeps its normal firmware behavior.
 - Native iOS dashboard-and-controls source, with private HTTPS connection setup and explicit sign-out. Bluetooth surveying remains Android-only.
 
 The Android companion is a **test build**: compilation and software tests are verified; real-phone Bluetooth/radio testing remains necessary. The dashboard does not claim that a phone GPS point proves RF coverage.
@@ -53,17 +70,34 @@ For a guided walkthrough, expected results, and common connection problems, see 
 
 Prefer to build everything yourself? See the [build-from-source guide](docs/BUILDING.md) for the dashboard, Android APK, demo and Raspberry Pi image recipe, including tests and signing notes. Prebuilt downloads are optional.
 
+### Hyper-V appliance
+
+1. Download and extract the [VHDX ZIP](https://github.com/killerlime/meshcrap/releases/download/v0.8.0-test/meshcrap-amd64-vhdx.zip). Verify the ZIP against the release checksums and the extracted disk against its included `VHDX-SHA256SUMS`.
+2. Create a **Generation 1** Hyper-V VM. Attach `meshcrap-amd64.vhdx` to its **IDE controller**, connect your intended private/LAN virtual switch, and start with **2 CPUs and 2 GiB RAM**. The dynamic disk has a **32 GiB** capacity; expand it and its filesystem as retained history grows.
+3. Open the VM console. Log in as **`meshcrap`** using the unique temporary password shown on first boot, then change it when prompted. The appliance does not ship with a shared password or enabled SSH login.
+4. Run `sudo meshcrap-setup`. Choose the browser wizard, open its one-use HTTPS link, and compare the temporary certificate fingerprint with the console. The five steps cover your instance, receiver, private access, optional tools and a final review.
+5. After saving, return to the console. The wrapper starts the dashboard and separately asks whether to start collection. Configure your own [private HTTPS/Tailscale access](docs/REMOTE-ACCESS.md) if needed.
+
+The appliance starts without collected history, radio keys, application credentials or Tailscale enrollment. Setup leaves radio controls, remote administration, weather uploads and Tater forwarding off. See [the setup wizard guide](docs/SETUP-WIZARD.md) for details.
+
+### From source
+
+Use the released tag for the source revision matching the downloadable appliance:
+
 ```sh
 git clone https://github.com/killerlime/meshcrap.git
 cd meshcrap
+git switch --detach v0.8.0-test
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python meshcrap.py setup
+python meshcrap.py setup-web
 python meshcrap.py serve
 ```
 
-Prefer JSON? Copy `config.example.json` to `config.json`, edit it, and run `python meshcrap.py init` instead. Both paths use the same validation and configuration format. The wizard backs up an existing configuration before replacing it; it never starts the radio or sends data. Press Enter through the defaults for an empty local dashboard.
+Open the one-use link printed by `setup-web`, review the five steps and save the configuration. The browser wizard closes after saving or after 30 minutes; it does not start collection or forwarding. It refuses to replace an existing configuration.
+
+Prefer console questions? Run `python meshcrap.py setup`; the console wizard backs up an existing configuration before replacing it. Prefer JSON? Copy `config.example.json` to `config.json`, edit it, and run `python meshcrap.py init`. All three paths use the same validation and configuration format. Choosing no receiver creates an empty local dashboard.
 
 Open **http://127.0.0.1:8080** on that computer. This is a real empty installation, not a bundled sample of someone else's mesh.
 
@@ -127,10 +161,10 @@ Install `app/build/outputs/apk/debug/app-debug.apk` on an Android 8+ phone. Debu
 1. Open `/survey-companion` on your collector through its private HTTPS hostname.
 2. Unlock dashboard controls and generate a phone pairing code. Paste it into the app; it includes your configured local-node prefix.
 3. Disconnect Meshtastic's Bluetooth connection to the radio, then connect the survey app to that already-paired radio.
-4. Confirm the radio identity. Slot 0 is the default; an explicit channel choice is remembered for that radio.
-5. Tap **Start survey** in Android. This starts a roaming survey and automatic nearby-node requests when ready. No area selection or manual traceroute is required. Routes and results are retained outside every configured grid.
+4. Confirm the radio identity. The channel list is informational; the app does not change the radio's channel configuration.
+5. Tap **Start survey** in Android to record an outing, live RF receptions and route samples. GPS uncertainty determines whether a reception can validate a map cell; unplaced receptions stay in totals.
 
-Stop releases Bluetooth so Meshtastic can reconnect. Collector authorization expires within 30 seconds of lost connectivity. Results queue locally and upload idempotently when connected; unknown relay IDs remain unknown. The current request hop limit is three.
+**End survey** ends the outing locally, including offline. **Disconnect** releases Bluetooth without deleting queued records so Meshtastic can reconnect. Results queue durably and upload idempotently when connected. Existing traceroute history remains readable. See [passive surveys](docs/PASSIVE-SURVEYS.md) for coverage and freshness rules.
 
 To host a locally built APK on the setup page, copy it to `<data_dir>/dashboard/survey-downloads/meshcrap-survey-test.apk`. No prebuilt APK is shipped here. Full end-to-end physical-radio verification is still a follow-up item.
 
@@ -219,9 +253,9 @@ Original project code follows the repository's existing [Unlicense](LICENSE), ex
 
 ## Latest update
 
-The Android companion is version 0.6.1-test with offline outings, durable uploads, animated data flow and notification status. Install updates over the existing app to retain its encrypted pairing. The setup page can remember a personal browser for 30 days for routine survey controls; changing or revoking a pairing still requires a fresh admin unlock. Generating a replacement pairing invalidates the previous one.
+The Android companion is version 0.8.0-test with passive RF outings, durable uploads, animated data flow and notification status. Install updates with the same signing identity over the existing app to retain its encrypted pairing. The setup page can remember a personal browser for 30 days for routine survey controls; changing or revoking a pairing still requires a fresh admin unlock. Generating a replacement pairing invalidates the previous one.
 
-PKI probing has been removed; historical observations remain readable. The Funny Pages section has also been removed. Receiver role comparisons are observational scenarios, not predictions of delivery or a substitute for a controlled field test. Personal region boundaries, themed artwork, hardware overrides, network addresses and feed credentials are intentionally excluded; configure your own installation.
+Automatic PKI probing remains disabled. The standalone HQ role comparison and release-announcement badges are removed; shared history and Reception Performance remain available. Role comparisons use observed role periods and receptions, not predictions of delivery or a substitute for a controlled field test. Personal region boundaries, themed artwork, hardware overrides, network addresses and feed credentials are intentionally excluded; configure your own installation.
 
 ## Portable identity update
 
@@ -231,13 +265,20 @@ The survey companion now uses the application ID `org.meshcrap.survey`. It insta
 
 The dashboard uses Waitress with one process and four request threads. Reinstall requirements when updating; the existing `serve` command and service files stay the same. HTTPS forwarding is recognized only by the existing loopback/exact-host middleware, never arbitrary forwarded headers.
 
-Chart.js 4.5.1, Leaflet 1.9.4 and the interface fonts are bundled with licenses and checksums. Only map tiles and explicitly configured integrations need external services. Health checks share a result for at most five seconds per process; the original check timestamp remains visible on hover. Mobile controls, weather and detailed health refresh only while displayed, immediately refreshing when reopened. The radio collector, packet retention and survey request cadence are unchanged.
+Chart.js 4.5.1, Leaflet 1.9.4 and the interface fonts are bundled with licenses and checksums. Only map tiles and explicitly configured integrations need external services. Health checks share a result for at most five seconds per process; the original check timestamp remains visible on hover. Mobile controls, weather and detailed health refresh only while displayed, immediately refreshing when reopened. Incoming NodeInfo updates visible names promptly. Collector ownership and packet retention remain unchanged; Android surveys now record passively.
+
+Existing databases can add the optional covering report indexes with the rendered
+`dashboard/read_indexes.py` maintenance tool. Pause collection first, pass the
+existing database path and `--backup` with a new backup filename, then resume
+collection afterward. The tool verifies a consistent backup before installing
+indexes transactionally; it preserves all packet history and rejects conflicting
+index definitions. Dashboard reads remain compatible without these optional indexes.
 
 ## iPhone and Raspberry Pi options
 
 On iPhone, open your private HTTPS dashboard in Safari and use Share → Add to Home Screen. The dashboard's Install on iPhone link walks through it. This version provides dashboard and controls; Bluetooth surveys remain Android-only. No Mac or App Store account is needed.
 
-VM appliance builds are not part of this release. You can still install the Linux application inside your own supported Linux VM.
+For the downloadable VHDX, follow [Hyper-V setup](#hyper-v-appliance). The [VM build recipe](deploy/vm/README.md) also documents QCOW2 and VMDK/OVA outputs for other hypervisors; those formats are not included in the 0.8.0-test release assets.
 
 A [native Raspberry Pi image candidate](deploy/pi/README.md) targets Raspberry Pi Imager's **Use custom** option with a persistent `.img.xz` (or extracted `.img`). Native ARM64 build, first-use and filesystem checks pass. Physical Pi boot testing remains outstanding; candidates are experimental, not hardware-verified releases. This replaces the live-ISO plan.
 
@@ -251,7 +292,7 @@ storage. Build from source, configure through the wizard, then start locally:
 see [Docker installation](docs/DOCKER.md). The image includes no deployment
 credentials or personal data; external feeds and remote access remain optional.
 
-Native iPhone/iPad dashboard-and-controls source is available in [ios/README.md](ios/README.md). This is an unbuilt source preview requiring Mac/Xcode validation and signing; the Safari installation remains the usable option today.
+Native iPhone/iPad dashboard-and-controls source and build instructions are available in [ios/README.md](ios/README.md). Installing it on a device requires your own Mac/Xcode signing setup; no signed app or physical-device validation is provided. Safari Add to Home Screen remains available.
 
 ## Third-party sources and licensing
 

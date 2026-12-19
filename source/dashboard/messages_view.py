@@ -45,6 +45,8 @@ def read_messages(database, channel, limit=100, before=None):
     from message_evidence import enrich
     pending=recent(database, channel) if before is None else []
     enrich(database,messages+pending)
+    from packet_details import enrich_packet_details
+    enrich_packet_details(database,messages+pending)
     return dict(messages=messages, sent_messages=pending,
                 next_before=rows[limit-1]['row_id'] if more else None)
 

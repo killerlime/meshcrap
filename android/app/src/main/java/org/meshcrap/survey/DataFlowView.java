@@ -21,7 +21,7 @@ final class DataFlowView extends View {
     void update(boolean radio,boolean online,boolean uploading,int queued,long received,long sent,long accepted){
         this.radio=radio;this.online=online;this.uploading=uploading;this.queued=queued;
         this.received=received;this.sent=sent;this.accepted=accepted;
-        String description="Data flow. Radio "+(radio?"connected":"disconnected")+". Phone: "+(queued<0?"connect to see saved records":queued+" records waiting")+". Collector "+(online?"connected": "offline; data stays on phone")+(uploading?". Upload in progress":"")+". Blue arrows are completed Bluetooth request writes, not confirmed RF delivery. Green arrows show packets received or collector-acknowledged uploads.";
+        String description="Data flow. Radio "+(radio?"connected":"disconnected")+". Phone: "+(queued<0?"connect to see saved records":queued+" records waiting")+". Collector "+(online?"connected": "offline; data stays on phone")+(uploading?". Upload in progress":"")+". Green arrows show RF receptions saved on this phone and collector-acknowledged uploads. The survey sends no RF test packets.";
         if(!description.contentEquals(getContentDescription()==null?"":getContentDescription()))setContentDescription(description);
         invalidate();
     }
@@ -53,14 +53,12 @@ final class DataFlowView extends View {
         if(vertical()){
             float x=w/2,a=dp(38),b=dp(144),d=dp(250);
             lane(c,x-dp(10),a+dp(34),x-dp(10),b-dp(34),GREEN,radio?received:0,now,animate);
-            lane(c,x+dp(10),b-dp(34),x+dp(10),a+dp(34),BLUE,radio?sent:0,now,animate);
             lane(c,x,b+dp(34),x,d-dp(34),GREEN,online?accepted:0,now,animate);
             node(c,x,a,"Radio",radio?"Connected":"Waiting",radio?GREEN:MUTED,false);
             node(c,x,b,"Phone",queued<0?"Saved data":queued+" queued",queued>0?AMBER:GREEN,true);
             node(c,x,d,"Collector",uploading?"Sending…":online?"Connected":"Offline",online?GREEN:AMBER,false);
         }else{
             lane(c,x1+dp(38),y-dp(9),x2-dp(38),y-dp(9),GREEN,radio?received:0,now,animate);
-            lane(c,x2-dp(38),y+dp(9),x1+dp(38),y+dp(9),BLUE,radio?sent:0,now,animate);
             lane(c,x2+dp(38),y,x3-dp(38),y,GREEN,online?accepted:0,now,animate);
             node(c,x1,y,"Radio",radio?"Connected":"Waiting",radio?GREEN:MUTED,false);
             node(c,x2,y,"Phone",queued<0?"Saved data":queued+" queued",queued>0?AMBER:GREEN,true);

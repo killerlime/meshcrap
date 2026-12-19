@@ -93,6 +93,85 @@ class PhoneSurveyTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT area_id FROM coverage_surveys').fetchall(),[('roaming',)])
         self.assertEqual(self.post('control',self.command()).status_code,409)
         command['action']='stop';self.assertEqual(self.post('control',command).status_code,400)
+
+    def test_encrypted_reception_without_signal_measurements_is_covered(self):
+        survey=self.start();event=self.event(survey)
+        event.update(kind='reception',sender=42,packet_id=7,channel=0,rx_time=self.now,rssi=None,snr=None,via_mqtt=False,encrypted=True)
+        self.assertEqual(self.sync([event]).status_code,200)
+        report=self.phone.report(survey)
+        self.assertEqual(report['metrics']['covered_receptions'],1)
+        self.assertTrue(report['evidence'][0]['covered'])
+        self.assertTrue(report['evidence'][0]['encrypted'])
+        with self.phone.db() as db:
+            body=json.loads(db.execute('SELECT body FROM events').fetchone()[0])
+            self.assertIsNone(body['rssi']);self.assertIsNone(body['snr'])
+        for change in [dict(rssi=0),dict(snr=True),dict(encrypted='yes')]:
+            self.assertEqual(self.sync([dict(event,id=str(uuid.uuid4()),**change)]).status_code,400)
+    def test_passive_channel_hash_and_hop_metadata_remain_distinct_from_slots(self):
+        survey=self.start();event=self.event(survey)
+        event.update(kind='reception',sender=42,packet_id=7,channel=227,channel_kind='hash',rx_time=self.now,
+                     rssi=-120,snr=-10.5,via_mqtt=False,encrypted=True,transport=1,hop_start=3,hop_limit=2,relay_node=255)
+        self.assertEqual(self.sync([event]).status_code,200)
+        self.assertEqual(self.sync([event]).status_code,200)
+        with self.phone.db() as db:body=json.loads(db.execute('SELECT body FROM events').fetchone()[0])
+        self.assertEqual(body['channel_kind'],'hash');self.assertEqual(body['channel'],227)
+        self.assertEqual(body['hop_start'],3);self.assertEqual(body['relay_node'],255)
+        report=self.phone.report(survey)
+        self.assertEqual(report['receiver_nodes'],[305419896]);self.assertEqual(report['metrics']['relayed_receptions'],1)
+        for change in [dict(encrypted=False),dict(channel_kind='slot'),dict(transport=5),dict(hop_limit=8),dict(relay_node=256)]:
+            self.assertEqual(self.sync([dict(event,id=str(uuid.uuid4()),**change)]).status_code,400)
+
+    def test_cached_reception_cannot_enter_a_new_outing_or_validate_cells(self):
+        survey=self.start();event=self.event(survey)
+        event.update(kind='reception',sender=42,packet_id=7,channel=0,rx_time=self.now-60,rssi=-100,snr=3,via_mqtt=False)
+        self.assertEqual(self.sync([event]).status_code,400)
+        with self.phone.db() as db:self.assertEqual(db.execute('SELECT count(*) FROM events').fetchone()[0],0)
+
+    def test_previously_stored_legacy_reception_can_be_acknowledged_unchanged(self):
+        survey=self.start();event=self.event(survey)
+        event.update(kind='reception',sender=42,packet_id=7,channel=0,rx_time=self.now-60,rssi=-100,snr=3,via_mqtt=False)
+        event['position'].update(time=self.now-60,lat=.035,lon=.035)
+        with self.phone.db() as db:
+            db.execute('INSERT INTO events VALUES(?,?,?,?,?,?,?)',(event['id'],1,survey,event['source'],'reception',self.now,json.dumps(event,sort_keys=True,separators=(',',':'))))
+        self.assertEqual(self.sync([event]).status_code,200)
+        self.assertEqual(self.sync([dict(event,rssi=-90)]).status_code,400)
+        self.assertEqual(self.phone.coverage('home')['current_cells'],[])
+        self.assertEqual(self.phone.coverage('home')['pre_session_receptions'],1)
+        report=self.phone.report(survey)
+        self.assertEqual(report['metrics']['received_packets'],1)
+        self.assertEqual(report['metrics']['validated_cells'],0)
+        self.assertEqual(report['evidence'][0]['cell_excluded_reason'],'before_session')
+
+    def test_old_receptions_retain_stale_cells_without_changing_collector_data(self):
+        survey=self.start();event=self.event(survey)
+        old=self.now-31*86400
+        with sqlite3.connect(self.data/'mesh.db') as db:
+            db.execute('UPDATE coverage_surveys SET started_at=? WHERE survey_id=?',
+                       (datetime.fromtimestamp(old-1,timezone.utc).isoformat(),survey))
+        event.update(time=old,kind='reception',sender=42,packet_id=7,channel=0,rx_time=old,rssi=-100,snr=3,via_mqtt=False)
+        event['position'].update(time=old,lat=.035,lon=.035)
+        self.assertEqual(self.sync([event]).status_code,200)
+        coverage=self.phone.coverage('home')
+        self.assertEqual(coverage['current_cells'],[])
+        self.assertEqual(coverage['stale_cells'][0]['samples'],1)
+        with sqlite3.connect(self.data/'mesh.db') as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM packets').fetchone()[0],0)
+
+    def test_regional_reception_coverage_cache_and_age_cutoff(self):
+        survey=self.start();event=self.event(survey)
+        event['position'].update(lat=.035,lon=.035)
+        event.update(kind='reception',sender=42,packet_id=7,channel=0,rx_time=self.now,rssi=-140,snr=-20,via_mqtt=False)
+        self.assertEqual(self.sync([event]).status_code,200)
+        coverage=self.phone.coverage('home')
+        self.assertEqual(coverage['validated_cells'],1)
+        self.assertEqual(coverage['current_cells'][0]['samples'],1)
+        self.assertEqual(coverage['stale_cells'],[])
+        self.assertIs(self.phone.coverage('home'),coverage)
+        duplicate=dict(event,id=str(uuid.uuid4()))
+        self.assertEqual(self.sync([duplicate]).status_code,200)
+        self.assertEqual(self.phone.coverage('home')['current_cells'][0]['samples'],1)
+        self.assertEqual(self.sync([dict(event,id=str(uuid.uuid4()),packet_id=8)]).status_code,200)
+        self.assertEqual(self.phone.coverage('home')['current_cells'][0]['samples'],2)
     def test_stop_cannot_end_replacement_session(self):
         first=self.start();stop=self.command('stop',first)
         self.assertEqual(self.post('control',stop).status_code,200);second=self.start()
@@ -144,7 +223,20 @@ class PhoneSurveyTests(unittest.TestCase):
             db.row_factory=sqlite3.Row;row=db.execute('SELECT * FROM coverage_surveys').fetchone()
             report=namespace['_survey_metrics'](db,row)
         self.assertEqual(report['area_id'],'roaming');self.assertEqual(report['gps_samples'],1)
-        self.assertEqual(report['routes'][0]['segments'][0][0],[1.5,2.5]);self.assertNotIn('cells_proven_this_survey',report)
+        self.assertEqual(report['routes'][0]['segments'][0][0],[1.5,2.5]);self.assertEqual(report['cells_proven_this_survey'],0)
+    def test_recent_discovery_trace_does_not_require_target_coordinates(self):
+        survey=self.start()
+        event=self.event(survey)
+        event.update(kind='trace',destination=591751049,packet_id=42,requested_at=self.now,channel=0,status='requested')
+        self.assertNotIn('destination_position',event)
+        self.assertEqual(self.sync([event]).status_code,200)
+        event=dict(event,id=str(uuid.uuid4()),status='timeout')
+        self.assertEqual(self.sync([event]).status_code,200)
+        report=self.phone.report(survey)
+        self.assertEqual(len(report['traces']),1)
+        self.assertEqual(report['traces'][0]['status'],'timeout')
+        self.assertFalse(report['traces'][0].get('destination_position'))
+
     def test_seven_day_destination_and_no_last_heard_requirement(self):
         survey=self.start();event=self.event(survey)
         event.update(kind='trace',destination=591751049,packet_id=42,requested_at=self.now,channel=0,status='requested',destination_position=dict(lat=3.5,lon=4.5,time=self.now-7*86400,last_heard=0,source=2,precision_bits=13))

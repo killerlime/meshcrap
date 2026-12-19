@@ -210,6 +210,12 @@ class Equivalence(unittest.TestCase):
         self.assertEqual(self.compare('Alpha')['first_heard'],expected)
         plan=' '.join(r['detail'] for r in self.c.execute('EXPLAIN QUERY PLAN '+sql,(1,)))
         self.assertIn('idx_packets_first_radio_heard',plan)
+        self.c.execute('CREATE INDEX idx_packets_sender_time ON packets(from_num,collector_time)')
+        queries=[]
+        self.c.set_trace_callback(queries.append)
+        self.assertEqual(self.new['first_radio_heard'](self.new['db'](),1),expected)
+        self.c.set_trace_callback(None)
+        self.assertTrue(any('FROM packets INDEXED BY idx_packets_first_radio_heard' in query for query in queries))
 
     def test_lexical_prefilter_preserves_escaped_duplicate_blob_and_nonfinite_json(self):
         values=[

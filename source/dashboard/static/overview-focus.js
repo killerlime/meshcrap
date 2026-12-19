@@ -21,14 +21,16 @@
     const pages = [
       ['overview','Overview'], ['nodemap','Node map'], ['map','Map & coverage'], ['survey','Survey'], ['nodes','Nodes'], ['relays','Relays'], ['graphs','Graphs'], ['comparison','Receiver comparison'],
       ['messages','Messages'], ['insights','Insights'], ['control','Node control'],
-      ['filter','LNA test'], ['heardby','Heard by'], ['role','HQ role comparison'], ['whatif','What-if'],
+      ['filter','LNA test'], ['heardby','Heard by'], ['whatif','What-if'],
       ['ask','Ask questions'], ['ingestors','MSP ingestors'],
       ['system','System & events'], ['utilities','Utilities']
     ];
     const read = key => {try{return localStorage.getItem(key);}catch{return null;}};
     const save = (key,value) => {try{localStorage.setItem(key,value);}catch{}};
+    // Only retired feature settings are removed; shared history and preferences remain.
+    try{localStorage.removeItem('rf-role-scenario');localStorage.removeItem('meshcrap-new-20261212');}catch{}
     // Retired pages must not persist in saved menu order or page selection.
-    const retiredPages=new Set(['tropo','route-survey']);
+    const retiredPages=new Set(['tropo','route-survey','role']);
     for(const [storageName,key] of [['localStorage','rf-current-page'],['sessionStorage','console-active-tab'],['sessionStorage','mesh-dashboard-tab']]){
       try{const storage=window[storageName];if(retiredPages.has(storage.getItem(key)))storage.setItem(key,'overview');}catch{}
     }

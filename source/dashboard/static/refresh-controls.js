@@ -88,7 +88,7 @@
    await new Promise(resolve=>setTimeout(resolve,250));
   }
  }
- window.RFRefresh={every,request,ready,allowed:id=>!groups.get(scopeId(id))?.paused&&visible(scopeId(id))&&!interacting()};
+ window.RFRefresh={every,request,ready,paused:id=>!!groups.get(scopeId(id))?.paused,allowed:id=>!groups.get(scopeId(id))?.paused&&visible(scopeId(id))&&!interacting()};
  setInterval(()=>{
   for(const g of groups.values()){mount(g);paint(g);}
   const active=document.querySelector('.dashboard-panel:not([hidden])')?.id.replace('dashboard-panel-',''),activeGroup=groups.get(active);

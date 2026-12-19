@@ -73,6 +73,35 @@ class FleetTests(unittest.TestCase):
         self.assertFalse(Path(self.tmp.name,'solar-control.sqlite3').exists())
         self.assertEqual(self.iface.sent,[])
 
+    def test_generic_config_has_no_preferred_or_implicit_target(self):
+        self.fleet.close()
+        self.config = {key: value for key, value in self.config.items()
+                       if key not in ('target_id', 'target_public_key_sha256', 'label')}
+        self.make_fleet()
+        targets = self.fleet.targets()
+        self.assertIsNone(targets['default_target_id'])
+        self.assertTrue(all(not item['default'] for item in targets['targets']))
+        # Existing pins and original report locations survive the config change.
+        self.assertTrue(self.fleet._registrations()[A_ID]['legacy'])
+        for action in ('solar_state', 'solar_report', 'solar_read'):
+            with self.assertRaisesRegex(ValueError, 'target ID is required'):
+                self.fleet.dispatch(dict(action=action))
+        self.select(B_ID)
+        self.assertTrue(self.fleet.state(B_ID)['selected'])
+        self.assertEqual(self.iface.sent, [])
+
+    def test_new_generic_fleet_does_not_register_any_radio_automatically(self):
+        with tempfile.TemporaryDirectory() as base:
+            config = dict(gateway_id=self.config['gateway_id'], candidate_name_prefix='UNIT')
+            fleet = RemoteAdminFleet(lambda:self.iface, base, config, clock=lambda:self.now)
+            try:
+                self.assertEqual(len(fleet.targets()['targets']), 2)
+                self.assertEqual(fleet._registrations(), {})
+                self.assertEqual(fleet.instances, {})
+                self.assertEqual(self.iface.sent, [])
+            finally:
+                fleet.close()
+
     def test_prefix_boundary_canonical_id_and_key_filters(self):
         samples=[('UNITED person',True,False),('unit-name',True,True),('UNIT_name',True,True),
                  (' UNIT name ',True,True),('OTHER UNIT',True,False),('UNIT',False,False)]

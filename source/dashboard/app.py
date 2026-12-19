@@ -448,14 +448,20 @@ def history():
 
 def first_radio_heard(conn, node_num):
     # Only retained local radio receipts qualify; metadata/snapshots do not.
-    return conn.execute("""SELECT MIN(collector_time) FROM packets
+    sql = """SELECT MIN(collector_time) FROM packets
         WHERE from_num=? AND COALESCE(observation_type,'LIVE')='LIVE'
         AND COALESCE(transport,'') NOT IN ('TRANSPORT_MQTT','TRANSPORT_INTERNAL')
         AND (rx_snr IS NOT NULL OR rx_rssi IS NOT NULL)
         AND CASE WHEN json_valid(raw_json) THEN COALESCE(json_extract(raw_json,'$.viaMqtt'),0) ELSE 0 END=0
         AND COALESCE(from_id,printf('!%08x',from_num)) !=
             COALESCE(json_extract(CASE WHEN json_valid(raw_json) THEN raw_json ELSE NULL END,'$._collectorReceiverId'),'@@RECEIVER_ID@@')
-        """, (node_num,)).fetchone()[0]
+        """
+    expected = 'CREATE INDEX idx_packets_first_radio_heard ON packets(from_num,collector_time) WHERE ' + sql.split('WHERE from_num=? AND ',1)[1].strip()
+    actual = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_packets_first_radio_heard'").fetchone()
+    normalize = lambda text:' '.join(text.strip().rstrip(';').split())
+    if actual and normalize(actual['sql'])==normalize(expected):
+        sql=sql.replace('FROM packets','FROM packets INDEXED BY idx_packets_first_radio_heard',1)
+    return conn.execute(sql, (node_num,)).fetchone()[0]
 
 @app.route("/api/telemetry")
 def telemetry():
@@ -869,6 +875,7 @@ def _survey_probe_nums(conn):
         FROM nodes n
         LEFT JOIN packets p
             ON p.from_num = n.node_num
+            AND (p.latitude IS NOT NULL OR p.longitude IS NOT NULL)
         WHERE
             LOWER(TRIM(COALESCE(n.short_name,''))) LIKE '@@NODE_PREFIX_LOWER@@%'
         GROUP BY
@@ -914,10 +921,11 @@ def _survey_metrics(conn, survey):
     if s.get('area_id') == 'roaming':
         phone = app.extensions['survey_phone'].report(s['survey_id'])
         return dict(s, active=s['ended_at'] is None, area_name='Roaming survey',
-                    routes=phone['routes'], phone=phone, traceroute_status=phone['status'],
+                    routes=phone['routes'], phone=phone, traceroute_status=phone['status'], reception_status=phone['status'],
                     gps_samples=phone['metrics']['unique_fixes'], distance_miles=phone['metrics']['reliable_distance_miles'],
-                    probe_nodes=[r['node'] for r in phone['routes']],
-                    contribution_note='Roaming survey: route and traceroutes across all areas. GPS tracks do not prove RF coverage. All retained companion records contribute to totals; display points are limited. GPS uncertainty and recording gaps are reported separately.')
+                    cells_proven_this_survey=phone['metrics'].get('validated_cells',0),
+                    probe_nodes=[phone['names'].get(node,f'!{node:08x}') for node in phone.get('receiver_nodes',[])] or [r['node'] for r in phone['routes']],
+                    contribution_note='Passive survey: cells record where the travelling radio heard RF. Relays may be involved; reception does not prove transmission or a two-way link. Approximate locations and GPS tracks do not validate cells. Historical traceroutes remain available.')
 
     end_row = s["end_row_id"]
 
@@ -1356,6 +1364,7 @@ def coverage():
           THEN 1 END) AS position_samples
       FROM nodes n
       LEFT JOIN packets p ON p.from_num=n.node_num
+        AND (p.latitude IS NOT NULL OR p.longitude IS NOT NULL)
       WHERE LOWER(TRIM(COALESCE(n.short_name,''))) LIKE '@@NODE_PREFIX_LOWER@@%'
       GROUP BY n.node_num,n.long_name
       ORDER BY n.long_name
@@ -1406,6 +1415,11 @@ def coverage():
     # Startup snapshots are discovery data, not reception evidence. Keep the
     # older startup-window exclusion for records predating BUFFERED classification.
     startup_clause,startup_params=startup_filter(startup_windows(conn))
+    coverage_predicate = "latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180 AND NOT (latitude=0 AND longitude=0) AND " + rf_sql('p').replace('p.','')
+    expected_index = 'CREATE INDEX idx_packets_coverage_evidence ON packets(latitude,longitude,collector_time,from_num,from_id,rx_snr,rx_rssi,hops_used) WHERE ' + coverage_predicate
+    actual_index = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_packets_coverage_evidence'").fetchone()
+    normalize = lambda text:' '.join(text.strip().rstrip(';').split())
+    coverage_hint = ' INDEXED BY idx_packets_coverage_evidence' if actual_index and normalize(actual_index['sql'])==normalize(expected_index) else ''
     rows=conn.execute(f"""
       SELECT
         p.collector_time,
@@ -1416,7 +1430,7 @@ def coverage():
         p.rx_snr,
         p.rx_rssi,
         p.hops_used
-      FROM packets p
+      FROM packets p{coverage_hint}
       LEFT JOIN nodes n ON n.node_num=p.from_num
       WHERE p.latitude BETWEEN ? AND ?
         AND p.longitude BETWEEN ? AND ?
@@ -1435,12 +1449,21 @@ def coverage():
     rows=[r for r in rows if contains(area,r['latitude'],r['longitude'])]
     from coverage_age import accumulate
     obs,old_obs=accumulate(rows,min_lat,min_lon,lat_step,lon_step,stale_before)
-    current_evidence=sum(c['samples'] for c in obs.values())
-    stale_evidence=sum(c['samples'] for c in old_obs.values())
+    # Companion receipts belong to the travelling receiver, never to HQ signal statistics.
+    phone=app.extensions.get('survey_phone')
+    mobile_status='available' if phone else 'not-configured'
+    try:mobile=phone.coverage(area_id) if phone else {'current_cells':[],'stale_cells':[]}
+    except (sqlite3.Error,OSError,ValueError):
+      mobile={'current_cells':[],'stale_cells':[]};mobile_status='unavailable'
+      app.logger.warning('Mobile survey coverage could not be read; keeping collector coverage available')
+    mobile_current={c['id']:c for c in mobile['current_cells']}
+    mobile_stale={c['id']:c for c in mobile['stale_cells']}
+    current_evidence=sum(c['samples'] for c in obs.values())+sum(c['samples'] for c in mobile_current.values())
+    stale_evidence=sum(c['samples'] for c in old_obs.values())+sum(c['samples'] for c in mobile_stale.values())
     nx=math.ceil((max_lon-min_lon)/lon_step); ny=math.ceil((max_lat-min_lat)/lat_step); counts={'PROVEN':0,'MARGINAL':0,'UNTESTED':0,'STALE':0}; cells=[]
     for iy in range(ny):
      for ix in range(nx):
-      south=min_lat+iy*lat_step; north=min(max_lat,south+lat_step); west=min_lon+ix*lon_step; east=min(max_lon,west+lon_step); recent=obs.get((ix,iy)); historical=old_obs.get((ix,iy)); c=recent or historical; status='UNTESTED'
+      south=min_lat+iy*lat_step; north=min(max_lat,south+lat_step); west=min_lon+ix*lon_step; east=min(max_lon,west+lon_step); recent=obs.get((ix,iy)); historical=old_obs.get((ix,iy)); mobile_now=mobile_current.get(f'{ix}:{iy}'); mobile_old=mobile_stale.get(f'{ix}:{iy}'); c=recent or (historical if not mobile_now else None); status='UNTESTED'
       display_bounds=clipped_bounds(area,south,north,west,east)
       if not display_bounds:continue
       samples=0; nodes=[]; avg_snr=best_snr=avg_rssi=avg_hops=direct_pct=last=None
@@ -1450,9 +1473,21 @@ def coverage():
        if recent is None: status='STALE'
        elif samples>=3 and avg_snr is not None and avg_snr>=-12 and (avg_hops is None or avg_hops<=4): status='PROVEN'
        else: status='MARGINAL'
-      counts[status]+=1; cells.append({'id':f'{ix}:{iy}','status':status,'bounds':[[south,west],[north,east]],'display_bounds':display_bounds,'samples':samples,'current_samples':recent['samples'] if recent else 0,'stale_samples':historical['samples'] if historical else 0,'nodes':nodes,'avg_snr':avg_snr,'best_snr':best_snr,'avg_rssi':avg_rssi,'avg_hops':avg_hops,'direct_pct':direct_pct,'last_seen':last})
+      mobile_cell=mobile_now if recent or mobile_now else mobile_old
+      if mobile_now:status='PROVEN'
+      elif mobile_old and status=='UNTESTED':status='STALE'
+      if mobile_cell:
+       samples+=mobile_cell['samples']
+       mobile_last=datetime.fromtimestamp(mobile_cell['last_seen'],timezone.utc).isoformat()
+       if last is None or mobile_last>last:last=mobile_last
+      counts[status]+=1; cells.append({'id':f'{ix}:{iy}','status':status,'bounds':[[south,west],[north,east]],'display_bounds':display_bounds,'samples':samples,'current_samples':(recent['samples'] if recent else 0)+(mobile_now['samples'] if mobile_now else 0),'stale_samples':(historical['samples'] if historical else 0)+(mobile_old['samples'] if mobile_old else 0),'nodes':nodes,'avg_snr':avg_snr,'best_snr':best_snr,'avg_rssi':avg_rssi,'avg_hops':avg_hops,'direct_pct':direct_pct,'last_seen':last,
+       'hq_current_samples':recent['samples'] if recent else 0,'hq_stale_samples':historical['samples'] if historical else 0,
+       'mobile_receptions':mobile_cell['samples'] if mobile_cell else 0,'mobile_current_samples':mobile_now['samples'] if mobile_now else 0,'mobile_stale_samples':mobile_old['samples'] if mobile_old else 0,
+       'mobile_senders':mobile_cell['senders'] if mobile_cell else [],'mobile_receivers':mobile_cell['receivers'] if mobile_cell else [],
+       'mobile_avg_snr':mobile_cell.get('avg_snr') if mobile_cell else None,'mobile_avg_rssi':mobile_cell.get('avg_rssi') if mobile_cell else None,
+       'mobile_last_seen':mobile_cell['last_seen'] if mobile_cell else None,'mobile_only':bool(mobile_cell and not c)})
     total=len(cells); tested=counts['PROVEN']+counts['MARGINAL']; pct=100*counts['PROVEN']/total if total else 0
-    return jsonify({'regions':[dict(id=k,**v) for k,v in AREAS.items()], 'accent':area['accent'], 'tagline':area['tagline'], 'name':area['name'], 'area_id':area_id, 'bounds':[[min_lat,min_lon],[max_lat,max_lon]],'goal_pct':90.0,'cell_miles':cell_miles,'total_cells':total,'counts':counts,'demonstrated_pct':pct,'tested_pct':100*tested/total if total else 0,'target_remaining':max(0,90-pct),'evidence_packets':current_evidence,'stale_evidence_packets':stale_evidence,'total_evidence_packets':len(rows),'stale_after_days':30,'cutoff_utc':stale_before.isoformat(),
+    return jsonify({'regions':[dict(id=k,**v) for k,v in AREAS.items()], 'accent':area['accent'], 'tagline':area['tagline'], 'name':area['name'], 'area_id':area_id, 'bounds':[[min_lat,min_lon],[max_lat,max_lon]],'goal_pct':90.0,'cell_miles':cell_miles,'total_cells':total,'counts':counts,'demonstrated_pct':pct,'tested_pct':100*tested/total if total else 0,'target_remaining':max(0,90-pct),'evidence_packets':current_evidence,'stale_evidence_packets':stale_evidence,'total_evidence_packets':len(rows)+sum(c['samples'] for c in mobile_current.values())+sum(c['samples'] for c in mobile_stale.values()),'mobile_reception_samples':sum(c['samples'] for c in mobile_current.values()),'mobile_validated_cells':len(mobile_current),'mobile_stale_cells':len(set(mobile_stale)-set(mobile_current)),'mobile_coverage_status':mobile_status,'stale_after_days':30,'cutoff_utc':stale_before.isoformat(),
       'owned_nodes':len(owned_nodes),
       'survey_probes':len(probe_nums),
       'probe_nodes':owned_nodes,
@@ -1703,6 +1738,13 @@ def noc():
     # mobile node's CURRENT advertised coordinates to a historical packet.
     # Old history tables remain untouched for audit/rollback.
     import math
+    # A small covering index avoids loading raw packet JSON for retained records.
+    # Optional and verified exactly: older or customized installations still work.
+    evidence_predicate = "observation_type='LIVE' AND packet_id IS NOT NULL AND hops_used >= 0 AND rx_snr IS NOT NULL AND " + rf_sql('p').replace('p.','')
+    expected_index = 'CREATE INDEX idx_packets_distance_evidence ON packets(row_id,from_num,from_id,packet_id,collector_time,rx_time,latitude,longitude,rx_snr,rx_rssi,hops_used) WHERE ' + evidence_predicate
+    actual_index = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_packets_distance_evidence'").fetchone()
+    normalize = lambda text:' '.join(text.strip().rstrip(';').split())
+    evidence_hint = ' INDEXED BY idx_packets_distance_evidence' if actual_index and normalize(actual_index['sql'])==normalize(expected_index) else ' NOT INDEXED'
     evidence = conn.execute(f"""
         WITH installed AS (
             SELECT node_long_name,latitude,longitude,
@@ -1715,7 +1757,7 @@ def noc():
                COALESCE(NULLIF(p.from_id,''),printf('!%08x',p.from_num)) AS node_id,
                p.latitude,p.longitude,p.rx_snr,p.rx_rssi,p.hops_used,
                s.latitude AS site_latitude,s.longitude AS site_longitude
-        FROM packets p NOT INDEXED LEFT JOIN nodes n ON n.node_num=p.from_num
+        FROM packets p{evidence_hint} LEFT JOIN nodes n ON n.node_num=p.from_num
         LEFT JOIN installed s ON s.node_long_name=n.long_name AND s.rank=1
         WHERE p.observation_type='LIVE' AND p.packet_id IS NOT NULL
           AND p.hops_used >= 0 AND p.rx_snr IS NOT NULL
@@ -2817,8 +2859,9 @@ register_utilities(app, DB)
 from hq_weather import register_weather, start_weather
 register_weather(app)
 
-from role_compare import register_role_compare
-register_role_compare(app, DB, startup_windows, startup_filter)
+
+from receiver_performance import register_receiver_performance
+register_receiver_performance(app, DB)
 
 from heywhatsthat import register_heywhatsthat
 register_heywhatsthat(app, DB)
@@ -2839,6 +2882,12 @@ register_receiver_comparison(app, DB, @@SECONDARY_ENABLED@@, '@@SECONDARY_RECEIV
 from performance_metrics import register_performance
 register_performance(app)
 
+from signal_surveys import register_signal_surveys
+register_signal_surveys(app, DB)
+
+from node_info_updates import register_node_info_updates
+register_node_info_updates(app, DB)
+
 if __name__ == "__main__":
     if @@ENABLE_WEATHER@@: start_weather()
     import sys
@@ -2850,7 +2899,7 @@ if __name__ == "__main__":
     from waitress import serve
     serve(app, host="@@BIND_HOST@@", port=@@WEB_PORT@@,
           threads=4, connection_limit=100, channel_timeout=30,
-          max_request_body_size=65536, max_request_header_size=16384,
+          max_request_body_size=4194304, max_request_header_size=16384,
           # LocalHTTPSProxy alone validates loopback + exact configured host.
           # Waitress must preserve headers for that existing trust boundary.
           clear_untrusted_proxy_headers=False, ident='')

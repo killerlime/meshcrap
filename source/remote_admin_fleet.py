@@ -45,16 +45,19 @@ class RemoteAdminFleet:
         self.admission = admission
         self.gateway = node_num(self.config.get('gateway_id'))
         self.gateway_id = f'!{self.gateway:08x}'
-        self.default = f"!{node_num(self.config.get('target_id')):08x}"
-        if self.default == self.gateway_id:
-            raise ValueError('Remote default must differ from the gateway')
+        # Old configurations can identify the original audit location, but no
+        # radio is preferred or used as an implicit request target.
+        legacy_target = (f"!{node_num(self.config['target_id']):08x}"
+                         if self.config.get('target_id') is not None else None)
+        if legacy_target == self.gateway_id:
+            raise ValueError('Remote target must differ from the gateway')
         self.prefix = self.config.get('candidate_name_prefix')
         if not isinstance(self.prefix, str) or not self.prefix.strip() or len(self.prefix) > 40:
             raise ValueError('Configure an explicit remote-admin candidate name prefix')
         self.prefix = self.prefix.strip()
-        self.pin = self.config.get('target_public_key_sha256')
-        if not isinstance(self.pin, str) or not re.fullmatch('[0-9a-f]{64}', self.pin):
-            raise ValueError('Existing default target requires its verified key fingerprint')
+        legacy_pin = self.config.get('target_public_key_sha256')
+        if legacy_target and (not isinstance(legacy_pin, str) or not re.fullmatch('[0-9a-f]{64}', legacy_pin)):
+            raise ValueError('Existing target requires its verified key fingerprint')
         self.limit = int(self.config.get('max_selected_instances', 100))
         if not 1 <= self.limit <= 100:
             raise ValueError('Selected-instance limit must be between 1 and 100')
@@ -81,14 +84,15 @@ class RemoteAdminFleet:
             if row is not None and row['gateway_id'] != self.gateway_id:
                 raise ValueError('Fleet registry belongs to another gateway; retain its audit separately')
             db.execute('INSERT OR IGNORE INTO fleet_identity VALUES(1,?)', (self.gateway_id,))
-            row = db.execute('SELECT * FROM targets WHERE target_id=?', (self.default,)).fetchone()
-            if row is not None and (row['fingerprint'] != self.pin or not row['legacy']):
-                raise ValueError('Existing default registration conflicts with the configured key or original audit location')
-            if row is None:
-                provenance = dict(source='EXPLICIT_CONFIG_PIN', registered_at=self.clock())
-                db.execute('INSERT INTO targets VALUES(?,?,?,?,?,1)',
-                           (self.default, self.pin, str(self.config.get('label', 'Remote radio')),
-                            self.clock(), json.dumps(provenance, sort_keys=True)))
+            if legacy_target:
+                row = db.execute('SELECT * FROM targets WHERE target_id=?', (legacy_target,)).fetchone()
+                if row is not None and (row['fingerprint'] != legacy_pin or not row['legacy']):
+                    raise ValueError('Existing registration conflicts with the configured key or original audit location')
+                if row is None:
+                    provenance = dict(source='EXPLICIT_CONFIG_PIN', registered_at=self.clock())
+                    db.execute('INSERT INTO targets VALUES(?,?,?,?,?,1)',
+                               (legacy_target, legacy_pin, str(self.config.get('label', 'Remote radio')),
+                                self.clock(), json.dumps(provenance, sort_keys=True)))
         # Read and import old request identities before any candidate can transmit.
         # This never initializes, moves, renames, or modifies the original database.
         for registration in self._registrations().values():
@@ -221,7 +225,7 @@ class RemoteAdminFleet:
                     short_name=(current or {}).get('short_name', ''), key_fingerprint=fingerprint,
                     cached_key_fingerprint=(current or {}).get('cached_key_fingerprint'), key_status=key_status,
                     eligible=eligible, eligibility_reason=reason, registration_status='registered' if saved else 'unregistered',
-                    selected=bool(saved), default=target_id == self.default,
+                    selected=bool(saved), default=False,
                     name_matches_prefix=(current or {}).get('name_matches_prefix', False),
                     last_heard=(current or {}).get('last_heard'),
                     admin_access='undetermined')
@@ -239,7 +243,7 @@ class RemoteAdminFleet:
                     if any(report.get('admin_access_confirmed') for report in reports.values()):
                         entry['admin_access'] = 'previously_confirmed'
                 result.append(entry)
-            return dict(configured=True, targets=result, default_target_id=self.default, gateway_id=self.gateway_id,
+            return dict(configured=True, targets=result, default_target_id=None, gateway_id=self.gateway_id,
                         gateway_label=self.config.get('gateway_label', 'Collector radio'), connected=connected,
                         candidate_name_prefix=self.prefix,
                         warning='A matching name and cached key do not prove remote administrative access.')
@@ -396,12 +400,12 @@ class RemoteAdminFleet:
             if action == 'solar_select':
                 return self.select(request)
             target_id = request.get('target_id')
-            if target_id is None and action in PASSIVE_ACTIONS:
-                target_id = self.default
+            if target_id is None:
+                raise ValueError('A target ID is required')
             target_id = f'!{node_num(target_id):08x}'
             if action in PASSIVE_ACTIONS:
                 return self.state(target_id)
-            if action not in RF_ACTIONS | {'solar_preview'}:
+            if action not in RF_ACTIONS | {'solar_preview', 'solar_contact_preview'}:
                 raise ValueError('Unsupported remote-admin action')
             registrations = self._registrations()
             registration = registrations.get(target_id)
@@ -410,7 +414,7 @@ class RemoteAdminFleet:
             current = self._target(target_id, registrations)
             if not current['eligible']:
                 raise ValueError(current['eligibility_reason'])
-            if action == 'solar_preview':
+            if action in ('solar_preview', 'solar_contact_preview'):
                 if target_id not in self.instances:
                     raise ValueError('Read this target section before preparing a preview')
                 result = self.instances[target_id].dispatch({key: value for key, value in request.items() if key != 'target_id'})

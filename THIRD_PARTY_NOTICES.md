@@ -42,6 +42,8 @@ The root Unlicense applies to original Meshcrap material only. Third-party files
 | PyPubSub | https://github.com/schollii/pypubsub | BSD-2-Clause |
 | tzdata | https://github.com/python/tzdata | Apache-2.0 package; retain bundled IANA data notices too |
 | Waitress 3.0.2 | https://github.com/Pylons/waitress | ZPL-2.1 |
+| cryptography | https://github.com/pyca/cryptography | Apache-2.0 OR BSD-3-Clause; retain wheel-bundled OpenSSL and other notices |
+| pySerial 3.5 | https://github.com/pyserial/pyserial/tree/v3.5 | BSD-3-Clause; licenses/pyserial-3.5-LICENSE.txt supplements older wheels missing the upstream notice |
 | Chart.js 4.5.1 | https://github.com/chartjs/Chart.js/tree/v4.5.1 | MIT; vendor/Chart-LICENSE.md |
 | Leaflet 1.9.4 (including marker/layer images) | https://github.com/Leaflet/Leaflet/tree/v1.9.4 | BSD-2-Clause; vendor/Leaflet-LICENSE and licenses/Leaflet-LICENSE |
 | Inter fonts | https://github.com/rsms/inter | SIL OFL-1.1; vendor/Inter-OFL.txt |

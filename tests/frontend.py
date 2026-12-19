@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='meshcrap-js-') as directory:
     base=Path(directory);config=json.loads((ROOT/'config.example.json').read_text());config['data_dir']=str(base/'data')
     path=base/'config.json';path.write_text(json.dumps(config));settings,data=cli.load_config(path);runtime=cli.initialize(settings,data)
     count=0
-    for path in runtime.rglob('*'):
+    for path in [*runtime.rglob('*'),*(ROOT/'setup-ui').rglob('*')]:
         if path.suffix=='.js':subprocess.run(['node','--check',str(path)],check=True);count+=1
         elif path.suffix=='.html':
             parser=Scripts();parser.feed(path.read_text(encoding='utf-8'))

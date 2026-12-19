@@ -22,9 +22,9 @@ Use a disposable development machine or test environment, never a resource-const
 python -m pip check
 python tests/smoke.py
 python tests/feed_policy.py
-python tests/role_comparison.py
 python tests/efficiency.py
 python tests/setup_labels.py
+python tests/setup_web.py
 python tests/heywhatsthat_test.py
 python tests/receiver_diagnostics_test.py
 node tests/visible-poll.cjs
@@ -34,6 +34,6 @@ python tests/privacy_check.py
 
 Node.js is needed for the JavaScript checks. For the preview, run `python tools/build_demo.py` and serve `dist/demo` with a local static server. Check narrow mobile screens, keyboard navigation, node details, and clearly labeled simulated data.
 
-VM appliance images and live ISOs are outside the current release scope. Native Pi image work remains a recipe preview until built and physically tested.
+Clean VM appliance builds use the reviewed first-run flow in `deploy/vm`; never capture an existing collector disk for publication. Live ISOs remain outside the release scope. Native Pi image work remains a recipe preview until built and physically tested.
 
 Follow the existing licenses and retain third-party notices. Thank you to the entire MSPmesh community for helping this project grow.

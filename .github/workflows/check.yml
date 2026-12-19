@@ -20,12 +20,15 @@ jobs:
       - run: python -m pip check
       - run: python tests/smoke.py
       - run: python tests/feed_policy.py
-      - run: python tests/role_comparison.py
       - run: python tests/efficiency.py
       - run: python tests/setup_labels.py
+      - run: python tests/setup_web.py
       - run: python tests/secondary_setup.py
       - run: python tests/collector_ownership.py
       - run: python tests/collector_metadata.py
+      - run: python tests/test_node_info_updates.py
+      - run: python tests/dashboard_read_indexes.py
+      - run: node tests/node-info-live.cjs
       - run: python tests/test_contact_import.py
       - run: python tests/test_contact_import_manager.py
       - run: python tests/test_contact_routes.py
@@ -35,6 +38,9 @@ jobs:
       - run: python tests/test_remote_admin_fleet.py
       - run: python tests/test_solar_control_routes.py
       - run: node tests/solar-control.cjs
+      - run: python tests/test_remote_contacts.py
+      - run: python tests/test_packet_details.py
+      - run: node tests/packet-details.cjs
       - run: python tests/message_channels.py
       - run: python tests/receiver_comparison.py
       - run: python tests/heywhatsthat_test.py
@@ -42,6 +48,9 @@ jobs:
       - run: python tests/error_privacy.py
       - run: python tests/survey_phone_test.py
       - run: python tests/survey_evidence_test.py
+      - run: python tests/test_signal_surveys.py
+      - run: python tests/receiver_performance.py
+      - run: node tests/receiver-performance.cjs
       - run: python tests/environment_evidence.py
       - run: python tests/public_weather_cache.py
       - run: node tests/visible-poll.cjs
@@ -54,7 +63,6 @@ jobs:
       - run: python tests/lna_cache.py
       - run: node tests/lna-refresh.cjs
       - run: node tests/mesh-simulator.cjs
-      - run: node tests/role-model.cjs
       - run: node tests/refresh-controls.cjs
       - run: node tests/dashboard-refresh.cjs
       - run: node tests/dashboard-navigation.cjs

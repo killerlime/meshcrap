@@ -6,6 +6,11 @@ on:
         description: Upload binaries only after privacy and license review
         type: boolean
         default: false
+      formats:
+        description: Disk formats to build and boot-test
+        type: choice
+        options: ['vhdx', 'qcow2 vhdx vmdk']
+        default: vhdx
 permissions:
   contents: read
 jobs:
@@ -14,10 +19,22 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libguestfs-tools qemu-utils qemu-system-x86 linux-image-generic
+      - run: sudo apt-get update && sudo apt-get install -y libguestfs-tools qemu-utils qemu-system-x86 linux-image-generic dhcpcd-base
+      # Noble no longer includes ISC dhclient. libguestfs 1.52's package list
+      # predates that change, so explicitly include its supported replacement.
+      - name: Include DHCP client in the disposable build appliance
+        run: |
+          packages=$(dpkg -L libguestfs0t64 | awk '/\/supermin.d\/packages$/')
+          test -f "$packages"
+          if ! grep -qxF dhcpcd-base "$packages"; then
+            printf '\ndhcpcd-base\n' | sudo tee -a "$packages" >/dev/null
+          fi
       # Use QEMU user networking; passt privilege dropping cannot access root-owned build sockets.
       - run: sudo apt-get remove -y passt
-      - run: sudo bash deploy/vm/build.sh
+      - name: Build and verify clean appliance
+        env:
+          MESHCRAP_VM_FORMATS: ${{ inputs.formats || 'vhdx' }}
+        run: sudo env "MESHCRAP_VM_FORMATS=$MESHCRAP_VM_FORMATS" bash deploy/vm/build.sh
       - uses: actions/upload-artifact@v4
         if: inputs.publish_artifacts
         with:

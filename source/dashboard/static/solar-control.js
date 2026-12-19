@@ -96,6 +96,7 @@
     $('read').disabled = blocked || spec?.readable === false || !spec || (!state?.metadata_ready && spec.id !== 'metadata');
     $('preview').disabled = busy || !authorized || candidate()?.eligible === false || !readers.length || !current?.can_edit || current.revision !== rendered || !!current.stale || !state?.session_ready;
     $('reviewOperation').disabled = blocked || !state?.metadata_ready || !state?.session_ready;
+    if($('remoteContactPreview'))$('remoteContactPreview').disabled=blocked||!state?.metadata_ready||!state?.session_ready;
     $('refresh').disabled = busy || !!loading || selectionPending || !selectedTarget; $('download').disabled = busy || !authorized || !state || state.target_id !== selectedTarget;
     $('targetPicker').disabled = busy || !targets.length; $('refreshTargets').disabled = busy || !!targetsLoading || !authorized;
     $('activateTarget').hidden = state?.selected !== false;
@@ -249,7 +250,7 @@
         $('targetPicker').replaceChildren();
         for (const item of targets) {const option = el('option', identity(item.label, item.target_id) + (item.key_status === 'changed' ? ' · key changed' : '')); option.value = item.target_id; $('targetPicker').append(option);}
         text('targetNote', data.warning || 'The list follows the collector’s configured scope. A name or cached key does not prove admin access.');
-        const id = exists ? selectedTarget : targets.some(item => item.target_id === data.default_target_id) ? data.default_target_id : targets[0]?.target_id;
+        const id = exists ? selectedTarget : targets[0]?.target_id;
         if (!id) {selectedTarget = ''; generation++; clearTarget(); say('No eligible radios are in the collector’s configured scope. No radio requests were sent.'); return;}
         if (exists) {$('targetPicker').value = id; describeTarget(); updateButtons(); return true;}
         return await chooseTarget(id, false);
@@ -270,7 +271,7 @@
         state = data;
         const item = candidate();
         if (item) {for (const key of ['eligible','key_status','key_fingerprint','name_matches_prefix','admin_access']) if (data[key] !== undefined) item[key] = data[key]; if (data.eligible === false) item.eligibility_reason = data.connection_error;}
-        nextAllowed = Date.now() + Math.max(0, Number(data.retry_after) || 0) * 1000; renderState(); describeTarget(); return true;
+        nextAllowed = Date.now() + Math.max(0, Number(data.retry_after) || 0) * 1000; renderContacts(); renderState(); describeTarget(); return true;
       } catch (error) {if (selectionCurrent(id, current)) say(error.message); return false;} finally {if (selectionCurrent(id, current)) lastPoll = Date.now();}
     })();
     loading = task; updateButtons();
@@ -344,12 +345,36 @@
       openReview(body, 'Review remote action', $('operation').selectedOptions[0].textContent + (body.node_id ? '\nEntry: ' + body.node_id : ''), $('operationNote').textContent + '\nAcknowledgment does not verify the resulting state.', ['ignore','remove_node','reboot'].includes(operation));
     } catch (error) {say(error.message);}
   };
+
+  function renderContacts() {
+    const picker=$('remoteContactNode');if(!picker)return;
+    const previous=picker.value;picker.replaceChildren();const blank=el('option','Choose a cached contact');blank.value='';picker.append(blank);
+    for(const contact of state?.contacts||[]){const option=el('option',contact.name+' · '+contact.node_id+(contact.eligible?'':' · '+contact.reason));option.value=contact.node_id;option.disabled=!contact.eligible;picker.append(option);}picker.value=previous;
+  }
+  $('remoteContactForm')?.addEventListener('submit',async event=>{
+    event.preventDefault();if(busy||$('remoteContactPreview').disabled)return;
+    const id=selectedTarget,version=generation;busy=true;updateButtons();
+    try{
+      const url=$('remoteContactUrl').value.trim(),contact=$('remoteContactNode').value;
+      if(!url&&!contact)throw Error('Choose a cached contact or paste a contact link.');
+      const body={action:'solar_contact_preview',target_id:id,...(url?{contact_url:url}:{node_id:contact})};
+      const preview=await action(body);if(!selectionCurrent(id,version))return;
+      if(preview.target_id!==id)throw Error('Contact preview belongs to a different remote radio.');
+      const c=preview.contact;
+      openReview({action:'solar_apply',target_id:id,preview_id:preview.preview_id,request_id:uuid(),expires_at:preview.expires_at},'Review remote contact',
+        c.long_name+' ('+c.short_name+')\nContact: '+c.node_id+'\nKey fingerprint: '+c.public_key_fingerprint+'\nRole: '+c.role+' · Hardware: '+c.hardware,preview.warning,true);
+      pending.contact_review=true;
+      $('remoteContactStatus').textContent='Review the target and contact key. Nothing has been transmitted.';
+    }catch(error){if(selectionCurrent(id,version))$('remoteContactStatus').textContent=error.message;}
+    finally{busy=false;updateButtons();}
+  });
+
   const cancelReview = () => {pending = null; $('confirm').close(); updateButtons();};
   $('cancel').onclick = cancelReview; $('confirm').addEventListener('cancel', () => {pending = null;});
   $('apply').onclick = async () => {
     if ($('apply').disabled || !pending) return;
     if (!$('confirmLabel').hidden && $('confirmNode').value.trim().toLowerCase() !== state.target_id) {$('confirmNode').setCustomValidity('Enter the remote radio ID shown above.'); $('confirmNode').reportValidity(); return;}
-    const body = {...pending}; delete body.expires_at; pending = null; $('confirm').close(); await sendOnce(body);
+    const body = {...pending},contactReview=body.contact_review; delete body.contact_review; delete body.expires_at; pending = null; $('confirm').close(); await sendOnce(body); if(contactReview)$('remoteContactStatus').textContent='Check Recent requests for this contact request’s outcome before submitting it again.';
   };
   $('confirmNode').oninput = () => $('confirmNode').setCustomValidity('');
   document.addEventListener('visibilitychange', () => {if (visible() && authorized && state?.pending) loadState();});

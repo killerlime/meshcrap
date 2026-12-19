@@ -191,5 +191,12 @@ function harness(admin = true) {
   {
     const h=harness();await settle();assert.equal(h.get('targetAccess').textContent,'Access not checked');h.saved.reports['config.device'].admin_access_confirmed=true;await h.get('refresh').onclick();assert.match(h.get('targetAccess').textContent,/Admin reply received/);
   }
-  console.log('Remote-admin UI: 21 browser-flow checks and input/status validation passed.');
+  {
+    const h=harness();
+    h.reply=async(_url,body)=>body?.action==='solar_targets'?{targets:clone(h.targets),default_target_id:'!11223344'}:undefined;
+    await settle();
+    assert.equal(h.get('targetPicker').value,'!01234567','legacy preferred radio does not override ordinary list order');
+    assert.equal(h.requests.filter(x=>x.body?.action==='solar_select'||['solar_read','solar_apply','solar_operation'].includes(x.body?.action)).length,0,'opening the page does not pin or contact a radio');
+  }
+  console.log('Remote-admin UI: 22 browser-flow checks and input/status validation passed.');
 })().catch(error=>{console.error(error);process.exitCode=1});

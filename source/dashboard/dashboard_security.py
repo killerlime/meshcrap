@@ -102,7 +102,8 @@ class Security:
             return phone.authorize() if phone else (jsonify(error='Phone service unavailable'),503)
         if request.method in ('POST','PUT','PATCH','DELETE'):
             if request.headers.get('Origin')!=request.host_url.rstrip('/') or not request.is_json:return jsonify(error='Open this action from the dashboard'),403
-            if request.content_length is None or request.content_length>65536:return jsonify(error='Invalid request size'),413
+            limit=4194304 if request.path in ('/api/signal-surveys/preview','/api/signal-surveys/import') else 65536
+            if request.content_length is None or request.content_length>limit:return jsonify(error='Invalid request size'),413
             if not isinstance(request.get_json(silent=True),dict):return jsonify(error='Expected a JSON object'),400
             if request.path.startswith(('/api/node-control/','/api/secondary-control/')):return None
             allowed=self.routine() if request.path in ('/api/node-note','/api/events','/api/coverage-survey','/api/ask') else self.admin()

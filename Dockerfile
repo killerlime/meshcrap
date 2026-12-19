@@ -5,15 +5,16 @@ LABEL org.opencontainers.image.title="Meshcrap" \
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /opt/meshcrap
 COPY requirements.txt ./
-COPY tools/license_inventory.py /opt/meshcrap/license_inventory.py
+COPY tools/license_inventory.py ./tools/license_inventory.py
+COPY licenses/ ./licenses/
 RUN pip install --no-cache-dir -r requirements.txt && pip check \
     && pip freeze > /opt/meshcrap/BUILD-DEPENDENCIES.txt \
-    && python /opt/meshcrap/license_inventory.py /opt/meshcrap/third-party \
+    && python /opt/meshcrap/tools/license_inventory.py /opt/meshcrap/third-party \
     && groupadd --gid 10001 meshcrap \
     && useradd --uid 10001 --gid 10001 --no-create-home meshcrap \
     && mkdir /data && chown 10001:10001 /data
-COPY meshcrap.py setup_wizard.py schema.sql config.example.json LICENSE THIRD_PARTY_NOTICES.md ./
-COPY licenses/ ./licenses/
+COPY meshcrap.py setup_wizard.py setup_web.py schema.sql config.example.json LICENSE THIRD_PARTY_NOTICES.md ./
+COPY setup-ui/ ./setup-ui/
 COPY source/ ./source/
 COPY deploy/docker/entrypoint.py ./container_entrypoint.py
 USER 10001:10001

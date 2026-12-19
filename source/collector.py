@@ -171,6 +171,16 @@ def open_database():
     CREATE INDEX IF NOT EXISTS idx_packets_packet_id
         ON packets(packet_id);
 
+    -- Bounded dashboard reads: scan identities/times and positioned rows before JSON.
+    CREATE INDEX IF NOT EXISTS idx_packets_sender_time
+        ON packets(from_num,collector_time);
+    CREATE INDEX IF NOT EXISTS idx_packets_port_time
+        ON packets(portnum,collector_time);
+    CREATE INDEX IF NOT EXISTS idx_packets_position_sender
+        ON packets(from_num,latitude,longitude)
+        WHERE latitude IS NOT NULL OR longitude IS NOT NULL;
+
+
     CREATE UNIQUE INDEX IF NOT EXISTS idx_packets_dedupe
     ON packets(
         packet_id,
@@ -395,6 +405,8 @@ def extract_metrics(decoded):
 
 
 def update_node_from_packet(packet, decoded):
+    from received_node_names import apply_received_names
+
     from_num = packet.get("from")
 
     if from_num is None:
@@ -414,6 +426,7 @@ def update_node_from_packet(packet, decoded):
     ) = extract_metrics(decoded)
 
     with db_lock:
+        apply_received_names(db, packet, decoded)
         db.execute("""
             INSERT INTO nodes (
                 node_num,

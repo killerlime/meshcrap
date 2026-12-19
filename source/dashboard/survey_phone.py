@@ -47,12 +47,13 @@ def validate_destination_position(target,observed_at,now):
 
 class SurveyPhone:
     def __init__(self,app,root):
-        self.report_cache=OrderedDict();self.report_lock=threading.Lock()
+        self.report_cache=OrderedDict();self.coverage_cache=OrderedDict();self.report_lock=threading.Lock()
         self.root=Path(root);self.path=self.root/'survey-phone.sqlite3';self.mesh=self.root/'mesh.db'
         with self.db() as db:
             db.executescript('''CREATE TABLE IF NOT EXISTS clients(id INTEGER PRIMARY KEY,token_hash TEXT UNIQUE NOT NULL,created REAL NOT NULL,revoked INTEGER NOT NULL DEFAULT 0,last_seen REAL,status TEXT);
               CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,client INTEGER NOT NULL,survey INTEGER NOT NULL,source INTEGER NOT NULL,kind TEXT NOT NULL,received REAL NOT NULL,body TEXT NOT NULL);
               CREATE INDEX IF NOT EXISTS events_survey ON events(survey,received);
+              CREATE INDEX IF NOT EXISTS events_kind ON events(kind);
               CREATE TABLE IF NOT EXISTS offline_permits(token TEXT PRIMARY KEY,client INTEGER NOT NULL,survey INTEGER NOT NULL,source INTEGER NOT NULL,issued INTEGER NOT NULL,expires INTEGER NOT NULL);
               CREATE INDEX IF NOT EXISTS offline_permits_scope ON offline_permits(client,survey,source,expires);''')
         self.path.chmod(0o600);app.extensions['survey_phone']=self
@@ -147,10 +148,28 @@ class SurveyPhone:
                         if sender==node:raise SurveyValidationError('Local transmission is not received RF')
                         rx=integer(event.get('rx_time'),1,stamp)
                         if stamp-rx>120 or event.get('via_mqtt') is not False:raise SurveyValidationError('Not a current radio reception')
-                        rssi=integer(event.get('rssi'),-200,-1)
+                        if rx<math.floor(epoch(survey['started_at'])) and not permits.execute('SELECT 1 FROM events WHERE id=?',(event_id,)).fetchone():
+                            raise SurveyValidationError('Reception predates survey')
+                        if not offline and survey['ended_at'] and rx>epoch(survey['ended_at'])+30:raise SurveyValidationError('Reception outside survey')
+                        rssi=event.get('rssi')
+                        if rssi is not None:rssi=integer(rssi,-200,-1)
                         snr=event.get('snr')
-                        if type(snr) not in (int,float) or not math.isfinite(snr) or not -100<=snr<=100:raise SurveyValidationError('Invalid SNR')
-                        clean.update(sender=sender,packet_id=integer(event.get('packet_id'),1,0xffffffff),channel=integer(event.get('channel'),0,7),rx_time=rx,rssi=rssi,snr=snr,via_mqtt=False)
+                        if snr is not None and (type(snr) not in (int,float) or not math.isfinite(snr) or not -100<=snr<=100):raise SurveyValidationError('Invalid SNR')
+                        encrypted=event.get('encrypted')
+                        if encrypted is not None and type(encrypted) is not bool:raise SurveyValidationError('Invalid encryption indicator')
+                        channel_kind=event.get('channel_kind','hash' if encrypted is True else 'slot')
+                        if channel_kind not in ('slot','hash') or (channel_kind=='hash' and encrypted is not True) or (encrypted is True and channel_kind!='hash'):
+                            raise SurveyValidationError('Invalid channel context')
+                        clean.update(sender=sender,packet_id=integer(event.get('packet_id'),1,0xffffffff),channel=integer(event.get('channel'),0,255 if channel_kind=='hash' else 7),rx_time=rx,rssi=rssi,snr=snr,via_mqtt=False)
+                        if encrypted is not None:clean['encrypted']=encrypted
+                        # Optional fields stay optional: old queued records normalize
+                        # identically after upgrading and can still be acknowledged.
+                        if 'channel_kind' in event:clean['channel_kind']=channel_kind
+                        for field,limit in (('transport',4),('hop_start',7),('hop_limit',7),('relay_node',255)):
+                            if field in event:clean[field]=integer(event[field],0,limit)
+                        if 'hop_start_known' in event:
+                            if type(event['hop_start_known']) is not bool:raise SurveyValidationError('Invalid hop evidence')
+                            clean['hop_start_known']=event['hop_start_known']
                     elif kind=='trace':
                         dest=integer(event.get('destination'),1,0xfffffffe)
                         if dest==node:raise SurveyValidationError('Destination equals source')
@@ -259,6 +278,10 @@ class SurveyPhone:
         except (ValueError,TypeError,AttributeError):return jsonify(error='Invalid survey command'),400
     def report(self,survey_id):
         from survey_evidence import summarize
+        from coverage_areas import AREAS
+        with self.meshdb() as mesh:
+            session=mesh.execute('SELECT started_at FROM coverage_surveys WHERE survey_id=?',(survey_id,)).fetchone()
+        started_at=epoch(session['started_at']) if session else None
         with self.db() as db:
             db.execute('BEGIN')
             total,last=db.execute('SELECT count(*),max(rowid) FROM events WHERE survey=?',(survey_id,)).fetchone()
@@ -267,7 +290,7 @@ class SurveyPhone:
                 report=self.report_cache.get(key)
                 if report is None:
                     rows=db.execute("SELECT body FROM events WHERE survey=? ORDER BY json_extract(body,'$.time'),rowid",(survey_id,))
-                    report=summarize(rows,total)
+                    report=summarize(rows,total,AREAS,started_at)
                     self.report_cache[key]=report
                     while len(self.report_cache)>12:self.report_cache.popitem(last=False)
                 else:self.report_cache.move_to_end(key)
@@ -279,6 +302,29 @@ class SurveyPhone:
         if survey and survey['notes']=='Phone outing — upload in progress':status+=' · Phone outing still open; displayed end is the latest uploaded observation'
         elif survey and survey['notes']=='Phone outing — ended on phone':status+=' · Outing ended on phone'
         return dict(report,names=names,status=status)
+    def coverage(self,area_id):
+        """Read phone RF evidence without mixing it into HQ measurements."""
+        from coverage_areas import AREAS
+        from survey_evidence import aggregate_reception_cells
+        if area_id not in AREAS:raise ValueError('Unknown coverage area')
+        cutoff_minute=int(time.time()//60)-30*86400//60
+        with self.meshdb() as mesh:
+            sessions={r['survey_id']:epoch(r['started_at']) for r in mesh.execute('SELECT survey_id,started_at FROM coverage_surveys')}
+        with self.db() as db:
+            db.execute('BEGIN')
+            last=db.execute("SELECT coalesce(max(rowid),0) FROM events WHERE kind='reception'").fetchone()[0]
+            key=(area_id,last,cutoff_minute)
+            with self.report_lock:
+                result=self.coverage_cache.get(key)
+                if result is None:
+                    rows=db.execute("SELECT survey,body FROM events WHERE kind='reception' ORDER BY rowid")
+                    events=(dict(json.loads(r['body']),session_started_at=sessions[r['survey']]) for r in rows if r['survey'] in sessions)
+                    result=aggregate_reception_cells(events,{area_id:AREAS[area_id]},cutoff_minute*60)
+                    result=dict(result,current_cells=result['coverage_cells'])
+                    self.coverage_cache[key]=result
+                    while len(self.coverage_cache)>12:self.coverage_cache.popitem(last=False)
+                else:self.coverage_cache.move_to_end(key)
+        return result
 
 
 def register_survey_phone(app,root='@@DATA_DIR@@'):

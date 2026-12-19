@@ -49,6 +49,18 @@ class Routes(unittest.TestCase):
         self.assertIn(b'Remote admin', response.data)
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.assertFalse(self.calls)
+
+    def test_target_list_neutralizes_legacy_collector_preference(self):
+        self.security.allowed = True
+        self.result = {'ok': True, 'data': {'default_target_id': TARGET,
+                       'targets': [{'target_id': TARGET, 'default': True, 'key_status': 'pinned'}]}}
+        response = self.post({'action': 'solar_targets'})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()['data']
+        self.assertIsNone(data['default_target_id'])
+        self.assertFalse(data['targets'][0]['default'])
+        self.assertEqual(data['targets'][0]['key_status'], 'pinned')
+        self.assertEqual(self.calls, [{'action': 'solar_targets'}])
     def test_admin_required_even_for_saved_report_and_routine_session(self):
         for body in ({'action':'solar_state'}, {'action':'solar_report'}, {'action':'solar_read','section':'metadata','request_id':'a'*32}):
             self.assertEqual(self.post(body).status_code, 401)
