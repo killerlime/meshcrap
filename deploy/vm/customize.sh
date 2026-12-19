@@ -1,10 +1,13 @@
 #!/bin/sh
 set -eu
 export DEBIAN_FRONTEND=noninteractive
-# The cloud image's resolved symlink has no target in the offline chroot.
-# Use public DNS only during the disposable build; restored to DHCP below.
-rm -f /etc/resolv.conf
-printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:3 attempts:2\n' > /etc/resolv.conf
+# Keep the resolver injected by libguestfs. Public DNS servers can be blocked
+# by the build host; the appliance's user-network DNS proxy uses its host DNS.
+# A cloud-image resolved symlink may be dangling inside the offline chroot.
+if [ ! -s /etc/resolv.conf ]; then
+  rm -f /etc/resolv.conf
+  printf 'nameserver 169.254.2.3\noptions timeout:3 attempts:2\n' > /etc/resolv.conf
+fi
 # Cloud NSS can require systemd-resolved's IPC even with a usable resolv.conf.
 # The offline customization chroot has no running system bus.
 sed -i 's/^hosts:.*/hosts: files dns/' /etc/nsswitch.conf
