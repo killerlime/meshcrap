@@ -1,4 +1,5 @@
 source/dashboard/static/vendor/** -text
+licenses/pyserial-3.5-LICENSE.txt -text
 *.sh text eol=lf
 deploy/vm/meshcrap-setup text eol=lf
 deploy/pi/meshcrap-setup text eol=lf
