@@ -16,7 +16,7 @@ git -c safe.directory="$PWD" archive HEAD | gzip > "$work/meshcrap-source.tar.gz
 qemu-img create -f qcow2 "$work/appliance.qcow2" 32G
 export LIBGUESTFS_BACKEND=direct
 virt-resize --expand /dev/sda1 "$work/$base" "$work/appliance.qcow2"
-virt-customize -a "$work/appliance.qcow2" --hostname meshcrap --upload "$work/meshcrap-source.tar.gz:/tmp/meshcrap-source.tar.gz" --run deploy/vm/customize.sh
+virt-customize --network -a "$work/appliance.qcow2" --hostname meshcrap --upload "$work/meshcrap-source.tar.gz:/tmp/meshcrap-source.tar.gz" --run deploy/vm/customize.sh
 python3 deploy/vm/audit_image.py "$work/appliance.qcow2" dist/vm/PRIVACY-AUDIT.json
 virt-sparsify --in-place "$work/appliance.qcow2"
 for format in $formats; do

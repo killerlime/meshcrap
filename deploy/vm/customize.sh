@@ -11,7 +11,15 @@ fi
 # Cloud NSS can require systemd-resolved's IPC even with a usable resolv.conf.
 # The offline customization chroot has no running system bus.
 sed -i 's/^hosts:.*/hosts: files dns/' /etc/nsswitch.conf
-getent hosts deb.debian.org >/dev/null || { echo 'Build appliance DNS lookup failed'; exit 1; }
+if ! getent ahostsv4 deb.debian.org >/dev/null; then
+  echo 'Build appliance DNS lookup failed; build-only network diagnostics:'
+  ls -l /etc/resolv.conf
+  cat /etc/resolv.conf
+  grep '^hosts:' /etc/nsswitch.conf
+  ip -4 address show || true
+  ip -4 route show || true
+  exit 1
+fi
 apt-get update -o APT::Update::Error-Mode=any
 apt-get install -y python3-venv python3-pip sudo systemd-resolved qemu-guest-agent
 mkdir -p /opt/meshcrap
