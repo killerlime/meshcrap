@@ -33,7 +33,7 @@ Meshcrap is a community project in active development. Expect rough edges and he
 - Remote contact sending with key-fingerprint review, packet-envelope inspectors and clearer request states.
 - Private passive signal-survey heatmaps, Android CSV imports and session comparisons; see [signal surveys](docs/SIGNAL-SURVEYS.md).
 - Optional Weather Underground display, configured with your own station and key.
-- Android Bluetooth survey companion source. Automatic traceroutes start after you explicitly enable surveying, with one outstanding request, 30-second minimum spacing and a 30-second timeout.
+- Android Bluetooth survey companion source. Passive outings record fresh RF receptions without sending traceroutes, discovery probes or test messages; the radio keeps its normal firmware behavior.
 - Native iOS dashboard-and-controls source, with private HTTPS connection setup and explicit sign-out. Bluetooth surveying remains Android-only.
 
 The Android companion is a **test build**: compilation and software tests are verified; real-phone Bluetooth/radio testing remains necessary. The dashboard does not claim that a phone GPS point proves RF coverage.
@@ -130,10 +130,10 @@ Install `app/build/outputs/apk/debug/app-debug.apk` on an Android 8+ phone. Debu
 1. Open `/survey-companion` on your collector through its private HTTPS hostname.
 2. Unlock dashboard controls and generate a phone pairing code. Paste it into the app; it includes your configured local-node prefix.
 3. Disconnect Meshtastic's Bluetooth connection to the radio, then connect the survey app to that already-paired radio.
-4. Confirm the radio identity. Slot 0 is the default; an explicit channel choice is remembered for that radio.
-5. Tap **Start survey** in Android. This starts a roaming survey and automatic nearby-node requests when ready. No area selection or manual traceroute is required. Routes and results are retained outside every configured grid.
+4. Confirm the radio identity. The channel list is informational; the app does not change the radio's channel configuration.
+5. Tap **Start survey** in Android to record an outing, live RF receptions and route samples. GPS uncertainty determines whether a reception can validate a map cell; unplaced receptions stay in totals.
 
-Stop releases Bluetooth so Meshtastic can reconnect. Collector authorization expires within 30 seconds of lost connectivity. Results queue locally and upload idempotently when connected; unknown relay IDs remain unknown. The current request hop limit is three.
+**End survey** ends the outing locally, including offline. **Disconnect** releases Bluetooth without deleting queued records so Meshtastic can reconnect. Results queue durably and upload idempotently when connected. Existing traceroute history remains readable. See [passive surveys](docs/PASSIVE-SURVEYS.md) for coverage and freshness rules.
 
 To host a locally built APK on the setup page, copy it to `<data_dir>/dashboard/survey-downloads/meshcrap-survey-test.apk`. No prebuilt APK is shipped here. Full end-to-end physical-radio verification is still a follow-up item.
 
@@ -222,9 +222,9 @@ Original project code follows the repository's existing [Unlicense](LICENSE), ex
 
 ## Latest update
 
-The Android companion is version 0.6.1-test with offline outings, durable uploads, animated data flow and notification status. Install updates over the existing app to retain its encrypted pairing. The setup page can remember a personal browser for 30 days for routine survey controls; changing or revoking a pairing still requires a fresh admin unlock. Generating a replacement pairing invalidates the previous one.
+The Android companion is version 0.8.0-test with passive RF outings, durable uploads, animated data flow and notification status. Install updates with the same signing identity over the existing app to retain its encrypted pairing. The setup page can remember a personal browser for 30 days for routine survey controls; changing or revoking a pairing still requires a fresh admin unlock. Generating a replacement pairing invalidates the previous one.
 
-PKI probing has been removed; historical observations remain readable. The Funny Pages section has also been removed. Receiver role comparisons are observational scenarios, not predictions of delivery or a substitute for a controlled field test. Personal region boundaries, themed artwork, hardware overrides, network addresses and feed credentials are intentionally excluded; configure your own installation.
+Automatic PKI probing remains disabled. The standalone HQ role comparison and release-announcement badges are removed; shared history and Reception Performance remain available. Role comparisons use observed role periods and receptions, not predictions of delivery or a substitute for a controlled field test. Personal region boundaries, themed artwork, hardware overrides, network addresses and feed credentials are intentionally excluded; configure your own installation.
 
 ## Portable identity update
 
@@ -234,7 +234,7 @@ The survey companion now uses the application ID `org.meshcrap.survey`. It insta
 
 The dashboard uses Waitress with one process and four request threads. Reinstall requirements when updating; the existing `serve` command and service files stay the same. HTTPS forwarding is recognized only by the existing loopback/exact-host middleware, never arbitrary forwarded headers.
 
-Chart.js 4.5.1, Leaflet 1.9.4 and the interface fonts are bundled with licenses and checksums. Only map tiles and explicitly configured integrations need external services. Health checks share a result for at most five seconds per process; the original check timestamp remains visible on hover. Mobile controls, weather and detailed health refresh only while displayed, immediately refreshing when reopened. The radio collector, packet retention and survey request cadence are unchanged.
+Chart.js 4.5.1, Leaflet 1.9.4 and the interface fonts are bundled with licenses and checksums. Only map tiles and explicitly configured integrations need external services. Health checks share a result for at most five seconds per process; the original check timestamp remains visible on hover. Mobile controls, weather and detailed health refresh only while displayed, immediately refreshing when reopened. Incoming NodeInfo updates visible names promptly. Collector ownership and packet retention remain unchanged; Android surveys now record passively.
 
 Existing databases can add the optional covering report indexes with the rendered
 `dashboard/read_indexes.py` maintenance tool. Pause collection first, pass the
@@ -247,7 +247,7 @@ index definitions. Dashboard reads remain compatible without these optional inde
 
 On iPhone, open your private HTTPS dashboard in Safari and use Share → Add to Home Screen. The dashboard's Install on iPhone link walks through it. This version provides dashboard and controls; Bluetooth surveys remain Android-only. No Mac or App Store account is needed.
 
-VM appliance builds are not part of this release. You can still install the Linux application inside your own supported Linux VM.
+The [clean VM appliance recipe](deploy/vm/README.md) builds a fresh Debian installation with the guided setup wizard. VHDX targets Hyper-V Generation 1 with an IDE disk. Builds verify selected formats using disposable QEMU BIOS/IDE overlays; native Hyper-V import remains unverified. You can also install the application from source in your own supported Linux VM.
 
 A [native Raspberry Pi image candidate](deploy/pi/README.md) targets Raspberry Pi Imager's **Use custom** option with a persistent `.img.xz` (or extracted `.img`). Native ARM64 build, first-use and filesystem checks pass. Physical Pi boot testing remains outstanding; candidates are experimental, not hardware-verified releases. This replaces the live-ISO plan.
 

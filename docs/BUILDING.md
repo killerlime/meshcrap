@@ -16,12 +16,12 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pip check
-python meshcrap.py setup
+python meshcrap.py setup-web
 python meshcrap.py check
 python meshcrap.py serve
 ```
 
-Open `http://127.0.0.1:8080`. The wizard also supports choosing your app title. JSON configuration is an alternative: copy `config.example.json` to `config.json`, edit it, and run `python meshcrap.py init`. Collection is separate: after configuring your own radio, run `python meshcrap.py collect` in another activated terminal. Setup and build steps do not send radio requests.
+Open the one-use setup link printed by the wizard, review and save your settings, then open `http://127.0.0.1:8080` after starting the dashboard. The [setup guide](SETUP-WIZARD.md) covers private-network access. Console setup remains available through `python meshcrap.py setup`. JSON configuration is another alternative: copy `config.example.json` to `config.json`, edit it, and run `python meshcrap.py init`. Collection is separate: after configuring your own radio, run `python meshcrap.py collect` in another activated terminal. Setup and build steps do not send radio requests.
 
 Run the checks in [CONTRIBUTING.md](../CONTRIBUTING.md) using a fresh test installation. Keep production databases, tokens, channel settings and location history outside the checkout. Save `git rev-parse HEAD` and `python -m pip freeze` privately with your build records: dependency ranges mean two builds on different dates are not guaranteed to resolve identically.
 
@@ -59,9 +59,13 @@ The separate SDR receiver is not installed with Meshcrap. Build or install it us
 
 ## Appliance scope
 
-VM appliance images and live ISOs are outside the current release scope. Historical
-build scripts are not a supported release or a verified download. The application
-can still be installed from source in a Linux VM using the normal instructions.
+The [VM appliance recipe](../deploy/vm/README.md) builds fresh Debian 12 images
+from the current committed source. The manual GitHub workflow can build a VHDX
+or all supported formats, with privacy inspection, installed-package inventories,
+checksums, and first-boot/application checks in disposable QEMU BIOS/IDE overlays.
+VHDX targets Hyper-V Generation 1. Native hypervisor imports remain unverified;
+live ISOs are outside the release scope. Source installation in a Linux VM remains
+available through the normal instructions above.
 
 The [Raspberry Pi image recipe and candidates](../deploy/pi/README.md) are experimental.
 Native ARM64 builds, first-use checks and filesystem audits have passed; physical
